@@ -23,6 +23,8 @@ This is the current phase.
 
 * [ ] Gemini CLI adapter (replaced by Antigravity SDK?)
 * [ ] Interactive agent execution (`user_input_required`, `respond`, `suspended`)
+* [x] Turn interrupt (interrupt API, fallback replan)
+* [ ] Native interrupt resume adapters (Codex / Claude Code / Wayfinder)
 * [ ] Agent interaction protocol (SSE reconnect, advanced orchestration)
 * [ ] MCP support
 * [ ] Tern CLI
@@ -31,6 +33,7 @@ This is the current phase.
 * [ ] Context export/import
 * [x] Agent switching
 * [x] Model switching
+* [x] Voice demo example (`features/voice_demo`, Realtime + CAWA interrupt)
 * [ ] Multimodal Voice support
 
 ### Phase 3

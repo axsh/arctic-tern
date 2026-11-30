@@ -1,0 +1,5 @@
+category_id: voice-demo
+title: voice_demo Example architecture
+description: Demo Realtime vs CAWA layers, barge-in, routing, and config pitfalls
+created_at: 2026-11-30T00:22:35.3988317Z
+last_updated: 2026-11-30T00:22:35.7307605Z

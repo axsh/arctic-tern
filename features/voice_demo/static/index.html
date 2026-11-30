@@ -1,0 +1,149 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Tern Voice Demo (Example)</title>
+  <link rel="stylesheet" href="/static/style.css" />
+</head>
+<body>
+  <main>
+    <p class="eyebrow">Example only — not the production Voice Mediator</p>
+    <h1>Tern voice demo</h1>
+    <p class="lede">
+      Two layers on purpose: <strong>OpenAI Realtime</strong> handles conversation audio;
+      <strong>Tern CAWA</strong> runs the Coding Agent (<code>messages</code> / <code>interrupt</code>).
+      Watch the two panels below to see which layer is active.
+    </p>
+
+    <div class="row">
+      <button type="button" data-testid="btn-start" id="btnStart">Start call</button>
+      <button type="button" data-testid="btn-end" id="btnEnd" disabled>End call</button>
+      <button type="button" data-testid="btn-sample-long" id="btnSampleLong" disabled>
+        Send long-task text (no mic)
+      </button>
+      <button type="button" data-testid="btn-send-tern" id="btnSendTern" disabled>
+        Send last line to Tern
+      </button>
+    </div>
+
+    <div class="row mode-row">
+      <label for="bargeinMode">Barge-in voice mode</label>
+      <select data-testid="bargein-mode" id="bargeinMode">
+        <option value="natural" selected>natural (default)</option>
+        <option value="abrupt">abrupt (hard cut)</option>
+      </select>
+      <span>stop technique: <code data-testid="bargein-stop-label" id="bargeinStopLabel">soft_vad+fade</code></span>
+    </div>
+
+    <div class="row mode-row">
+      <label for="cawaRouteMode">CAWA route mode</label>
+      <select data-testid="cawa-route-mode" id="cawaRouteMode">
+        <option value="auto" selected>auto (default — skip chat)</option>
+        <option value="always">always (every utterance)</option>
+        <option value="never">never (Realtime only)</option>
+      </select>
+      <label class="check">
+        <input type="checkbox" data-testid="context-bridge" id="contextBridge" checked />
+        Context bridge (CAWA → Realtime)
+      </label>
+    </div>
+
+    <fieldset class="vad-row">
+      <legend>Voice output (applies on next Realtime connect)</legend>
+      <p class="vad-note">Voice cannot change mid-session after first audio. Speed applies on reconnect.</p>
+      <div class="vad-controls">
+        <label>
+          Voice
+          <select data-testid="realtime-voice" id="realtimeVoice">
+            <option value="marin" selected>marin</option>
+          </select>
+        </label>
+        <label>
+          Speed
+          <input type="number" data-testid="realtime-speed" id="realtimeSpeed" min="0.25" max="1.5" step="0.05" value="1" />
+        </label>
+      </div>
+      <div class="row vad-presets">
+        <button type="button" data-testid="speed-preset-slow" id="speedSlow">Slow 0.8</button>
+        <button type="button" data-testid="speed-preset-normal" id="speedNormal">Normal 1.0</button>
+        <button type="button" data-testid="speed-preset-fast" id="speedFast">Fast 1.25</button>
+      </div>
+      <p>Applied output: <code data-testid="realtime-output-applied" id="realtimeOutputApplied">—</code></p>
+    </fieldset>
+
+    <fieldset class="vad-row">
+      <legend>Turn-end wait (OpenAI server_vad)</legend>
+      <p class="vad-note">Applies on next Realtime connect (Start call). Larger silence waits through mid-utterance pauses.</p>
+      <div class="vad-controls">
+        <label>
+          Silence end wait (ms)
+          <input type="number" data-testid="vad-silence-ms" id="vadSilenceMs" min="200" max="2000" step="50" value="900" />
+        </label>
+        <label>
+          Sensitivity threshold
+          <input type="number" data-testid="vad-threshold" id="vadThreshold" min="0" max="1" step="0.05" value="0.5" />
+        </label>
+        <label>
+          Prefix padding (ms)
+          <input type="number" data-testid="vad-prefix-ms" id="vadPrefixMs" min="0" max="1000" step="50" value="300" />
+        </label>
+      </div>
+      <div class="row vad-presets">
+        <button type="button" data-testid="vad-preset-responsive" id="vadPresetResponsive">Responsive (500ms)</button>
+        <button type="button" data-testid="vad-preset-patient" id="vadPresetPatient">Patient (1200ms)</button>
+      </div>
+      <p>Applied on last connect: <code data-testid="vad-applied" id="vadApplied">—</code></p>
+    </fieldset>
+
+    <div class="layers">
+      <section class="layer" aria-labelledby="realtime-heading">
+        <h2 id="realtime-heading">OpenAI Realtime</h2>
+        <p class="layer-desc">Voice conversation (mic / speaker). Not the Coding Agent.</p>
+        <dl>
+          <div>
+            <dt>Status</dt>
+            <dd data-testid="status-realtime" id="statusRealtime">disconnected</dd>
+          </div>
+        </dl>
+      </section>
+
+      <section class="layer" aria-labelledby="cawa-heading">
+        <h2 id="cawa-heading">Tern CAWA</h2>
+        <p class="layer-desc">Coding Agent execution via Tern (<code>messages</code> / <code>interrupt</code>).</p>
+        <dl>
+          <div>
+            <dt>Status</dt>
+            <dd data-testid="status-cawa" id="statusCawa">no session</dd>
+          </div>
+          <div>
+            <dt>Last action</dt>
+            <dd data-testid="last-action" id="lastAction">—</dd>
+          </div>
+          <div>
+            <dt>Interrupt mode</dt>
+            <dd data-testid="interrupt-mode" id="interruptMode">—</dd>
+          </div>
+          <div>
+            <dt>Short summary</dt>
+            <dd data-testid="status-summary" id="statusSummary">—</dd>
+          </div>
+        </dl>
+      </section>
+    </div>
+
+    <section>
+      <h2>Transcript / commands</h2>
+      <pre data-testid="transcript" id="transcript"></pre>
+    </section>
+
+    <p class="hint">
+      Default <strong>auto</strong> route skips small talk to CAWA so Coding Agent is not interrupt-starved.
+      Use <strong>always</strong> to replay the original barge-in demo. Context bridge injects short Tern status into Realtime. After a CAWA turn finishes, Voice reconsiders whether your question is answered before speaking (it may stay silent or ask Tern again). It should not say that results came back.
+      Demo Tern needs <code>coding_agents.execution_mode: single_shot</code> (restart after config pull).
+      Prefer repo-root <code>TERN_WORK_DIR</code>; CreateSession uses danger-full-access — see README.
+    </p>
+  </main>
+  <script src="/static/app.js"></script>
+</body>
+</html>
