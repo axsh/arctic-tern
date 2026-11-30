@@ -157,15 +157,16 @@ func convertMessage(msg Message) ([]bifrostSchemas.ResponsesMessage, error) {
 
 			// Convert tool_result -> function_call_output
 			callID := block.ToolUseID
-			output := block.Content
 			msgType := bifrostSchemas.ResponsesMessageTypeFunctionCallOutput
+			output, err := convertToolResultOutput(block.Content)
+			if err != nil {
+				return nil, err
+			}
 			result = append(result, bifrostSchemas.ResponsesMessage{
 				Type: &msgType,
 				ResponsesToolMessage: &bifrostSchemas.ResponsesToolMessage{
 					CallID: &callID,
-					Output: &bifrostSchemas.ResponsesToolMessageOutputStruct{
-						ResponsesToolCallOutputStr: &output,
-					},
+					Output: output,
 				},
 			})
 
@@ -183,15 +184,10 @@ func convertMessage(msg Message) ([]bifrostSchemas.ResponsesMessage, error) {
 				textParts = nil
 			}
 
-			// Convert image block -> Bifrost input_image content block
-			if block.Source == nil {
-				return nil, fmt.Errorf("image block missing source")
+			dataURL, err := convertImageSourceToDataURL(block.Source)
+			if err != nil {
+				return nil, err
 			}
-			if block.Source.Data == "" {
-				return nil, fmt.Errorf("image block has empty data")
-			}
-			// Build data URL: data:{mediaType};base64,{data}
-			dataURL := fmt.Sprintf("data:%s;base64,%s", block.Source.MediaType, block.Source.Data)
 			detail := "auto"
 			role := toBifrostRole(msg.Role)
 			result = append(result, bifrostSchemas.ResponsesMessage{
@@ -224,6 +220,66 @@ func convertMessage(msg Message) ([]bifrostSchemas.ResponsesMessage, error) {
 	}
 
 	return result, nil
+}
+
+// convertImageSourceToDataURL builds a data URL from an Anthropic image source.
+func convertImageSourceToDataURL(src *ImageSource) (string, error) {
+	if src == nil {
+		return "", fmt.Errorf("image block missing source")
+	}
+	if src.Data == "" {
+		return "", fmt.Errorf("image block has empty data")
+	}
+	return fmt.Sprintf("data:%s;base64,%s", src.MediaType, src.Data), nil
+}
+
+// convertToolResultOutput maps tool_result.content to Bifrost function_call_output.
+func convertToolResultOutput(content ToolResultContent) (*bifrostSchemas.ResponsesToolMessageOutputStruct, error) {
+	output := &bifrostSchemas.ResponsesToolMessageOutputStruct{}
+	switch {
+	case content.Str != nil:
+		output.ResponsesToolCallOutputStr = content.Str
+	case content.Blocks != nil:
+		inner, err := convertToolResultInnerBlocks(content.Blocks)
+		if err != nil {
+			return nil, err
+		}
+		output.ResponsesFunctionToolCallOutputBlocks = inner
+	default:
+		empty := ""
+		output.ResponsesToolCallOutputStr = &empty
+	}
+	return output, nil
+}
+
+// convertToolResultInnerBlocks converts nested tool_result content blocks.
+// Unknown types (document, search_result, ...) are ignored per R4.
+func convertToolResultInnerBlocks(blocks []ContentBlock) ([]bifrostSchemas.ResponsesMessageContentBlock, error) {
+	var out []bifrostSchemas.ResponsesMessageContentBlock
+	for _, b := range blocks {
+		switch b.Type {
+		case "text":
+			text := b.Text
+			out = append(out, bifrostSchemas.ResponsesMessageContentBlock{
+				Type: bifrostSchemas.ResponsesInputMessageContentBlockTypeText,
+				Text: &text,
+			})
+		case "image":
+			dataURL, err := convertImageSourceToDataURL(b.Source)
+			if err != nil {
+				return nil, err
+			}
+			detail := "auto"
+			out = append(out, bifrostSchemas.ResponsesMessageContentBlock{
+				Type: bifrostSchemas.ResponsesInputMessageContentBlockTypeImage,
+				ResponsesInputMessageContentBlockImage: &bifrostSchemas.ResponsesInputMessageContentBlockImage{
+					ImageURL: &dataURL,
+					Detail:   &detail,
+				},
+			})
+		}
+	}
+	return out, nil
 }
 
 // convertTool converts an Anthropic tool definition to a Bifrost ResponsesTool.

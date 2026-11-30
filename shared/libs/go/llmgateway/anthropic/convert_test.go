@@ -69,7 +69,7 @@ func TestConvertToBifrost_ToolUse(t *testing.T) {
 
 	// User message with tool_result
 	toolResultContent, _ := json.Marshal([]ContentBlock{
-		{Type: "tool_result", ToolUseID: "call_123", Content: "File written successfully"},
+		{Type: "tool_result", ToolUseID: "call_123", Content: ToolResultString("File written successfully")},
 	})
 
 	req := &FullRequest{
@@ -430,6 +430,88 @@ func TestConvertToBifrost_ImageEmptyData(t *testing.T) {
 	}
 
 	_, err := ConvertToBifrost(req, bifrostSchemas.Anthropic)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "image block has empty data")
+}
+
+func TestConvertMessage_ToolResultContentForms(t *testing.T) {
+	imgData := "iVBORw0KGgo="
+	wantImageURL := "data:image/png;base64," + imgData
+
+	tests := []struct {
+		name       string
+		contentJSON string
+		wantStr    *string
+		wantTexts  []string
+		wantImage  string
+		wantErrSub string
+	}{
+		{"plain string", `"hello"`, ptr("hello"), nil, "", ""},
+		{"null", `null`, ptr(""), nil, "", ""},
+		{"text array", `[{"type":"text","text":"a"},{"type":"text","text":"b"}]`, nil, []string{"a", "b"}, "", ""},
+		{"image array", `[{"type":"image","source":{"type":"base64","media_type":"image/png","data":"iVBORw0KGgo="}}]`, nil, nil, wantImageURL, ""},
+		{"mixed", `[{"type":"text","text":"cap"},{"type":"image","source":{"type":"base64","media_type":"image/png","data":"iVBORw0KGgo="}}]`, nil, []string{"cap"}, wantImageURL, ""},
+		{"document ignored still succeeds", `[{"type":"document","source":{"type":"base64","media_type":"application/pdf","data":"x"}},{"type":"text","text":"ok"}]`, nil, []string{"ok"}, "", ""},
+		{"invalid number", `123`, nil, nil, "", "tool_result content must be a string or array"},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			raw := `[{"type":"tool_result","tool_use_id":"toolu_1","content":` + tc.contentJSON + `}]`
+			out, err := convertMessage(Message{Role: "user", Content: json.RawMessage(raw)})
+			if tc.wantErrSub != "" {
+				require.Error(t, err)
+				assert.Contains(t, err.Error(), tc.wantErrSub)
+				return
+			}
+			require.NoError(t, err)
+			require.Len(t, out, 1)
+			require.NotNil(t, out[0].Type)
+			assert.Equal(t, bifrostSchemas.ResponsesMessageTypeFunctionCallOutput, *out[0].Type)
+			require.NotNil(t, out[0].ResponsesToolMessage)
+			assert.Equal(t, "toolu_1", *out[0].ResponsesToolMessage.CallID)
+			require.NotNil(t, out[0].ResponsesToolMessage.Output)
+
+			got := out[0].ResponsesToolMessage.Output
+			if tc.wantStr != nil {
+				require.NotNil(t, got.ResponsesToolCallOutputStr)
+				assert.Equal(t, *tc.wantStr, *got.ResponsesToolCallOutputStr)
+				assert.Nil(t, got.ResponsesFunctionToolCallOutputBlocks)
+				return
+			}
+
+			assert.Nil(t, got.ResponsesToolCallOutputStr)
+			require.NotNil(t, got.ResponsesFunctionToolCallOutputBlocks)
+
+			var texts []string
+			var imageURL string
+			for _, cb := range got.ResponsesFunctionToolCallOutputBlocks {
+				switch cb.Type {
+				case bifrostSchemas.ResponsesInputMessageContentBlockTypeText:
+					require.NotNil(t, cb.Text)
+					texts = append(texts, *cb.Text)
+				case bifrostSchemas.ResponsesInputMessageContentBlockTypeImage:
+					require.NotNil(t, cb.ResponsesInputMessageContentBlockImage)
+					require.NotNil(t, cb.ImageURL)
+					imageURL = *cb.ImageURL
+				}
+			}
+			assert.Equal(t, tc.wantTexts, texts)
+			assert.Equal(t, tc.wantImage, imageURL)
+		})
+	}
+}
+
+func TestConvertMessage_ToolResultImageMissingSource(t *testing.T) {
+	raw := `[{"type":"tool_result","tool_use_id":"toolu_1","content":[{"type":"image"}]}]`
+	_, err := convertMessage(Message{Role: "user", Content: json.RawMessage(raw)})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "image block missing source")
+}
+
+func TestConvertMessage_ToolResultImageEmptyData(t *testing.T) {
+	raw := `[{"type":"tool_result","tool_use_id":"toolu_1","content":[{"type":"image","source":{"type":"base64","media_type":"image/png","data":""}}]}]`
+	_, err := convertMessage(Message{Role: "user", Content: json.RawMessage(raw)})
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "image block has empty data")
 }
