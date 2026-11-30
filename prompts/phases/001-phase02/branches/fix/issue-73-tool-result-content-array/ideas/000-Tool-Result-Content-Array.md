@@ -1,33 +1,29 @@
-# 000: Anthropic gateway — `tool_result.content` 配列形式の変換対応
+# 000: `tool_result.content` 配列対応（Gateway multimodal + Claude Code parser）
 
 > **関連 Issue**: [axsh/arctic-tern#73](https://github.com/axsh/arctic-tern/issues/73)
 >
-> **調査メモ**: ブランチ切替後の調査で、失敗点は `ContentBlock.Content` の `string` 固定と、文字列専用の Bifrost マッピングであることを確認した。
+> **関連 PR（吸収方針）**: [axsh/arctic-tern#68](https://github.com/axsh/arctic-tern/pull/68)
 >
-> **関連 PR（参考・未マージ）**: [axsh/arctic-tern#68](https://github.com/axsh/arctic-tern/pull/68) の `2a0a177` は配列を text 結合して文字列化するのみで、image を保持しない。本仕様では採用しない。
+> - Gateway の `2a0a177`（配列を text 結合して文字列化）は **採用しない**。Issue #73 の multimodal 変換で置き換える。
+> - Claude Code parser の `b64b7d5`（配列受理 + 同一メッセージ内の全 `tool_result` 保持）は **本ブランチへ吸収する**。
+> - `TERN_AGENT_BIND_HOST`（`65579f1`）は **本仕様のスコープ外**。PR #68 側に残す。
 
 ## 背景 (Background)
 
-LLM Gateway の Anthropic Messages 互換エンドポイント（`POST /v1/messages`）は、リクエストを Bifrost 形式へ変換してからプロバイダへ送る。変換層は `shared/libs/go/llmgateway/anthropic` にある。
+配列形式の `tool_result.content` は、次の 2 レイヤで別々に問題になる。
 
-Anthropic Messages API では、`tool_result` ブロックの `content` は次のいずれかである。
+1. **LLM Gateway（Anthropic → Bifrost）** — Issue #73  
+   履歴に image 配列付き `tool_result` が含まれると Unmarshal 失敗 → HTTP 500 / `conversion_error`。
+2. **Claude Code ストリームパーサ** — PR #68 の一部  
+   MCP 等が返す text 配列をデコードできず内容が欠落する。加えて同一 user メッセージ内の複数 `tool_result` のうち先頭だけしか保持しない。
 
-- 文字列
-- content block の配列（`text` / `image` / `document` など）
+PR #68 は上記に加え `TERN_AGENT_BIND_HOST` も含むが、bind host は tool_result 問題と無関係のため本仕様では扱わない。Gateway 側の #68 実装は text flatten のみで image を捨てるため、Issue #73 の要件を満たさない。本仕様では Gateway を multimodal 対応で置き換え、Claude parser 修正は同梱する。
 
-現状の型定義は次のとおり `Content` が `string` 固定である。
+### Gateway 側の現状
 
-```go
-// shared/libs/go/llmgateway/anthropic/types.go
-type ContentBlock struct {
-    // ...
-    ToolUseID string `json:"tool_use_id,omitempty"`
-    Content   string `json:"content,omitempty"`
-    Source    *ImageSource `json:"source,omitempty"`
-}
-```
+`shared/libs/go/llmgateway/anthropic` の `ContentBlock.Content` が `string` 固定である。Anthropic Messages API では `tool_result.content` は string または content block 配列（`text` / `image` / `document` など）である。
 
-そのため、コーディングエージェントが画像ファイルを読んだあとに会話を再開するといった、履歴に
+再現断片:
 
 ```json
 {
@@ -46,31 +42,30 @@ type ContentBlock struct {
 }
 ```
 
-を含むリクエストが来ると、`convertMessage` が `[]ContentBlock` への Unmarshal に失敗する。ハンドラはこれを `conversion_error` として HTTP 500 で返す。ゲートウェイプロセス自体は健全でも、当該履歴を含む以降の `/v1/messages` はすべて失敗する。
+トップレベル message の `type: "image"` は既に Bifrost `input_image` へ変換できるが、`tool_result` 内 image はパース失敗で到達しない。Bifrost は `ResponsesToolCallOutputStr` と `ResponsesFunctionToolCallOutputBlocks` の双方を持つ。
 
-トップレベル message content の `type: "image"` は既に Bifrost `input_image` へ変換できる（コミット `54ba2d2`）。しかし `tool_result.content` 内の image は、パース失敗によりその経路に到達しない。パースだけ直し文字列へ flatten しても、画像の意味は失われる。
+### Claude Code parser 側の現状
 
-Bifrost（依存の axsh fork）は既に次を持つ。
+`shared/libs/go/codingagent/claudecode/protocol.go` の `contentBlock.Content` も `string` 固定で、配列形式の MCP `tool_result` を読めない。また `tool_result` 検出後に `break` しており、同一メッセージ内の後続 `tool_result` が落ちる。
 
-- `ResponsesToolCallOutputStr`（文字列出力）
-- `ResponsesFunctionToolCallOutputBlocks`（text / image 等のブロック配列）
-
-ゲートウェイ側の型と変換が狭いことがボトルネックである。
+`codingagent.StreamEvent.Content` は文字列のため、parser 層では text 結合が妥当である（Gateway の multimodal 保持とは役割が異なる）。
 
 ### 本仕様で決めること
 
 | 項目 | 決定 |
 | :--- | :--- |
-| 変更層 | `shared/libs/go/llmgateway/anthropic`（types / convert / 単体テスト） |
-| スコープ | `tool_result.content` の string と text/image 配列を Bifrost へ正しく変換する |
-| スコープ外 | document / search_result / tool_reference の完全対応、image の URL/file source、ハンドラ以外のエージェント側履歴整形 |
-| PR #68 の flatten 実装 | 採用しない（image を捨てるため） |
+| Gateway 変更層 | `shared/libs/go/llmgateway/anthropic`（types / convert / 単体テスト） |
+| Claude parser 変更層 | `shared/libs/go/codingagent/claudecode`（protocol / 単体テスト） |
+| Gateway スコープ | string と text/image 配列を Bifrost へ正しく変換（image 意味を保持） |
+| Claude parser スコープ | 配列の text 受理、同一メッセージ内の全 `tool_result` を保持（PR #68 `b64b7d5` 相当） |
+| スコープ外 | `TERN_AGENT_BIND_HOST`、document / search_result の完全対応、image の URL/file source |
+| PR #68 Gateway flatten | 採用しない（image を捨てるため） |
 
 ---
 
 ## 要件 (Requirements)
 
-### 必須要件 (Must)
+### 必須要件 (Must) — Gateway（Issue #73）
 
 #### R1: `tool_result.content` を string と content-block 配列の両方で受理する
 
@@ -95,7 +90,7 @@ Bifrost（依存の axsh fork）は既に次を持つ。
 - `image` ブロックで `source` 欠落または `data` 空のときは、トップレベル image と同様にエラーを返すこと。
 - 本仕様スコープ外のブロック型（例: `document`）は、実装計画で「エラーにする」か「無視して text/image のみ変換する」かを一文で固定する。初期推奨は **text/image 以外を無視しつつ変換は成功** とし、必要なら後続 Issue で拡張する。
 
-#### R5: 単体テストで回帰を固定する
+#### R5: Gateway 単体テストで回帰を固定する
 
 最低限カバーするケース:
 
@@ -105,14 +100,36 @@ Bifrost（依存の axsh fork）は既に次を持つ。
 4. text と image の混在配列
 5. 不正な `content`（例: 数値）でエラー
 
+### 必須要件 (Must) — Claude Code parser（PR #68 吸収）
+
+#### R6: parser が配列形式の `tool_result.content` を受理する
+
+- string と text ブロック配列の両方をデコードできること。
+- 配列時は text ブロックを結合して `StreamEvent.Content`（string）へ載せることでよい（イベントモデルが文字列のため）。
+- null は空文字として扱ってよい。
+
+#### R7: 同一メッセージ内のすべての `tool_result` を保持する
+
+- 先頭の `tool_result` で打ち切らず、出現順に複数の `EventToolResult` を出すこと。
+- `ToolCallID`（`tool_use_id`）を各イベントに保持すること。
+
+#### R8: Claude parser 単体テストで回帰を固定する
+
+最低限カバーするケース（PR #68 の `TestParseJSONLinesEvents_ToolResultForms` 相当）:
+
+1. string content
+2. text 配列（MCP 形式）
+3. 同一メッセージ内の複数 `tool_result`（順序維持）
+4. `tool_result` なしの user メッセージ（イベントなし）
+
 ### 任意要件 (Nice to Have)
 
-#### O1: `is_error` の伝播
+#### O1: `is_error` の伝播（Gateway）
 
 - Anthropic の `tool_result.is_error` を Bifrost 側の incomplete 相当へマップする。
 - 本 Issue の再現には必須ではない。
 
-#### O2: `document` ブロックの最低限対応
+#### O2: `document` ブロックの最低限対応（Gateway）
 
 - Bifrost Anthropic converter と同様に document を OutputBlocks へ載せる。
 - Claude Code の Read などで PDF 等が来る場合の保険。必須ではない。
@@ -128,8 +145,10 @@ Bifrost（依存の axsh fork）は既に次を持つ。
 | `shared/libs/go/llmgateway/anthropic/types.go` | `tool_result.content` を union 受理できる型にする（`json.RawMessage` または専用 Unmarshaler。**文字列へ即 flatten しない**） |
 | `shared/libs/go/llmgateway/anthropic/convert.go` | `case "tool_result"` で string → `ResponsesToolCallOutputStr`、配列 → `ResponsesFunctionToolCallOutputBlocks`。image 変換は既存トップレベルロジックを共通化する |
 | `shared/libs/go/llmgateway/anthropic/convert_test.go` | R5 のケースを追加。既存 ToolUse / Image テストのリグレッションを維持 |
+| `shared/libs/go/codingagent/claudecode/protocol.go` | PR #68 `b64b7d5` 相当: 配列受理の Unmarshaler、全 `tool_result` 保持（`break` 削除） |
+| `shared/libs/go/codingagent/claudecode/protocol_test.go` | R8 のケースを追加 |
 
-### 変換フロー
+### Gateway 変換フロー
 
 ```mermaid
 flowchart TD
@@ -148,24 +167,52 @@ flowchart TD
   K --> J
 ```
 
+### レイヤ役割の分担
+
+```mermaid
+flowchart LR
+  subgraph gateway [LLM Gateway]
+    G1[string / text / image 配列]
+    G2[Bifrost OutputStr or OutputBlocks]
+    G1 --> G2
+  end
+  subgraph parser [Claude Code parser]
+    P1[string / text 配列]
+    P2[StreamEvent.Content string]
+    P1 --> P2
+  end
+  note1[Gateway は image を保持]
+  note2[parser は SSE/イベント用に text 化でよい]
+```
+
 ### 設計上の決定
 
-1. **PR #68 の `ToolResultContent`（text 結合）は採用しない。** Unmarshal 時点で image を捨てると Issue #73 を満たせない。
-2. **Bifrost の OutputBlocks を正とする。** 依存スキーマが既に string / blocks の双方を持つため、ゲートウェイだけが狭める必要はない。
+1. **PR #68 の Gateway `ToolResultContent`（text 結合）は採用しない。** Unmarshal 時点で image を捨てると Issue #73 を満たせない。
+2. **Bifrost の OutputBlocks を Gateway の正とする。** 依存スキーマが既に string / blocks の双方を持つ。
 3. **image data URL 変換は共通化する。** トップレベル `case "image"` と `tool_result` 内 image で重複実装しない。
-4. **HTTP 500 の解消だけでは完了としない。** パース成功かつ image の意味が Bifrost 入力に残っていることを受け入れ条件とする。
+4. **Claude parser は PR #68 `b64b7d5` をほぼそのまま吸収する。** `StreamEvent.Content` が string のため text 結合はここだけ妥当。
+5. **`TERN_AGENT_BIND_HOST` は本ブランチに入れない。** PR #68 に残し、tool_result 系が本ブランチへ移ったあとに #68 を整理する。
+6. **HTTP 500 の解消だけでは Gateway 完了としない。** パース成功かつ image の意味が Bifrost 入力に残っていることを受け入れ条件とする。
 
 ### 受け入れ条件
 
-- Issue 再現 JSON（`tool_result` + image 配列、対応する assistant `tool_use` 付き）で `ConvertToBifrost` が成功する。
-- 変換結果の `function_call_output` に image 相当の content block が含まれる。
-- string 形式の既存経路が壊れていない。
+- Issue #73 再現 JSON（`tool_result` + image 配列、対応する assistant `tool_use` 付き）で `ConvertToBifrost` が成功し、image 相当の content block が残る。
+- string 形式の既存 Gateway 経路が壊れていない。
+- Claude Code parser が MCP 形式の text 配列 `tool_result` を読め、同一メッセージ内の複数 `tool_result` をすべて保持する。
+
+### PR #68 との関係（完了後）
+
+| #68 のコミット | 本ブランチでの扱い |
+| :--- | :--- |
+| `2a0a177` Gateway flatten | 本仕様の R1–R5 で置き換え（supersede） |
+| `b64b7d5` Claude parser | 本仕様の R6–R8 で吸収 |
+| `65579f1` BIND_HOST | 未取り込み。#68 に残すか別 PR |
 
 ---
 
 ## 検証シナリオ (Verification Scenarios)
 
-Issue #73 の最小再現と期待挙動。
+### Gateway（Issue #73）
 
 1. **現状の失敗形（修正前）**
    - user メッセージの content に `tool_result` があり、その `content` が `[{type:image, source:{type:base64,...}}]`
@@ -182,16 +229,26 @@ Issue #73 の最小再現と期待挙動。
 6. **不正形**
    - `content: 123` など受理不能な形はエラーを返す
 
+### Claude Code parser（PR #68 吸収）
+
+7. **string content**
+   - `{"type":"tool_result","tool_use_id":"t1","content":"ok"}` → `EventToolResult` 1 件、Content `"ok"`、ToolCallID `"t1"`
+8. **text 配列（MCP 形式）**
+   - `content: [{"type":"text","text":"ECHO-MARK:hello"}]` → Content `"ECHO-MARK:hello"`
+9. **同一メッセージ内の複数 tool_result**
+   - 2 つの `tool_result`（string と text 配列）→ イベント 2 件、順序と ToolCallID を維持
+10. **tool_result なし**
+    - text のみの user メッセージ → `EventToolResult` を出さない
+
 ---
 
 ## テスト項目 (Testing for the Requirements)
 
 ### 単体テスト（主検証）
 
-要件 R1–R5 は単体テストで完結させる。実プロバイダ呼び出しは不要。
-
 ```bash
 go test ./shared/libs/go/llmgateway/anthropic/ -count=1 -run 'TestConvertToBifrost|TestConvertMessage'
+go test ./shared/libs/go/codingagent/claudecode/ -count=1 -run 'TestParseJSONLinesEvents_ToolResultForms|TestParseJSONLinesEvents'
 ```
 
 | 要件 | 検証 |
@@ -199,6 +256,7 @@ go test ./shared/libs/go/llmgateway/anthropic/ -count=1 -run 'TestConvertToBifro
 | R1 / R3 / R5 | image 配列・混在配列の変換成功と OutputBlocks 断言 |
 | R2 | string `tool_result` と既存 `TestConvertToBifrost_ToolUse` |
 | R4 | image `source` 欠落 / 空 data、不正 content のエラー |
+| R6 / R7 / R8 | `TestParseJSONLinesEvents_ToolResultForms` 相当 |
 
 ### ビルド・全体検証
 
@@ -214,28 +272,18 @@ Linux / Remote-SSH（Linux）の場合:
 
 ### 統合テスト（影響範囲のリグレッション）
 
-本変更は変換ライブラリ中心のため、統合テストは LLM Gateway の既存 Anthropic 経路のリグレッションに絞る。
+Gateway 変換と Claude Code イベント経路の両方に触るため、llm と common を絞って確認する。
 
 ```bash
 ./scripts/process/integration_test.sh --categories "llm" --specify "TestLLMGateway|TestAnthropic"
+./scripts/process/integration_test.sh --categories "common" --specify "TestAgentservice|TestClaude|TestToolResult"
 ```
 
 Linux / Remote-SSH（Linux）の場合:
 
 ```bash
 xvfb-run -a ./scripts/process/integration_test.sh --categories "llm" --specify "TestLLMGateway|TestAnthropic"
-```
-
-追加で common の短いリグレッションが必要なら:
-
-```bash
-./scripts/process/integration_test.sh --categories "common" --specify "TestAgentservice"
-```
-
-Linux:
-
-```bash
-xvfb-run -a ./scripts/process/integration_test.sh --categories "common" --specify "TestAgentservice"
+xvfb-run -a ./scripts/process/integration_test.sh --categories "common" --specify "TestAgentservice|TestClaude|TestToolResult"
 ```
 
 > オプションなしの `integration_test.sh` 全カテゴリ実行は本仕様の完了条件に含めない。
