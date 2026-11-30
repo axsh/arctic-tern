@@ -502,6 +502,14 @@ func TestConvertMessage_ToolResultContentForms(t *testing.T) {
 	}
 }
 
+func TestContentBlock_OmitsEmptyToolResultContent(t *testing.T) {
+	b := ContentBlock{Type: "text", Text: "hello"}
+	out, err := json.Marshal(b)
+	require.NoError(t, err)
+	assert.NotContains(t, string(out), `"content"`)
+	assert.JSONEq(t, `{"type":"text","text":"hello"}`, string(out))
+}
+
 func TestConvertMessage_ToolResultImageMissingSource(t *testing.T) {
 	raw := `[{"type":"tool_result","tool_use_id":"toolu_1","content":[{"type":"image"}]}]`
 	_, err := convertMessage(Message{Role: "user", Content: json.RawMessage(raw)})

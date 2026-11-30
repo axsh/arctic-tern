@@ -43,7 +43,7 @@ type ContentBlock struct {
 	Name      string            `json:"name,omitempty"`
 	Input     json.RawMessage   `json:"input,omitempty"`
 	ToolUseID string            `json:"tool_use_id,omitempty"`
-	Content   ToolResultContent `json:"content,omitempty"`
+	Content   ToolResultContent `json:"content,omitzero"`
 	Source    *ImageSource      `json:"source,omitempty"` // populated when type="image"
 }
 
@@ -90,6 +90,11 @@ func (c ToolResultContent) MarshalJSON() ([]byte, error) {
 		return json.Marshal(c.Blocks)
 	}
 	return []byte("null"), nil
+}
+
+// IsZero reports whether content is omitted (enables json omitempty on ContentBlock).
+func (c ToolResultContent) IsZero() bool {
+	return c.Str == nil && c.Blocks == nil
 }
 
 // ImageSource represents the source of an image content block.
