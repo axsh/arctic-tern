@@ -41,7 +41,7 @@ Rebuild after pulling changes (old binaries still call deprecated `/v1/realtime/
 go build -C features/voice_demo -o ../../bin/voice_demo .
 
 export TERN_URL="http://127.0.0.1:3100"
-export TERN_AGENT="wayfinder"   # or codex
+export TERN_AGENT="codex"
 export OPENAI_API_KEY="sk-..."   # optional; without it use long-task button
 
 # Prefer a non-Temp work dir (Codex refuses helper binaries under AppData\Local\Temp)
