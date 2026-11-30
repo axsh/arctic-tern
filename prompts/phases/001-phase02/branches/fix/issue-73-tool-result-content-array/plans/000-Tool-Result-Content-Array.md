@@ -296,16 +296,16 @@ for _, block := range msg.Content {
 
 ## Step-by-Step Implementation Guide
 
-1. [ ] **Gateway unit tests (FAIL first)**: `convert_test.go` に R5 ケースを追加し、現行で FAIL することを確認する。既存 ToolUse テストの `Content` リテラルを `ToolResultString(...)` に合わせてコンパイル可能にする準備は、型変更ステップと同時でもよい（型変更前は string のまま書き、型変更時に直す）。
-2. [ ] **Gateway types**: `types.go` に `ToolResultContent` / `ToolResultString` を追加し、`ContentBlock.Content` を差し替える。
-3. [ ] **Gateway convert**: `convertImageSourceToDataURL` / `convertToolResultInnerBlocks` を追加し、`tool_result` / トップレベル `image` を更新する。
-4. [ ] **Gateway unit tests PASS**: 関連単体が通ることを `./scripts/process/build.sh` で確認する。
-5. [ ] **Claude parser unit tests (FAIL first)**: `protocol_test.go` に `TestParseJSONLinesEvents_ToolResultForms` を追加し FAIL を確認する。
-6. [ ] **Claude parser implement**: `protocol.go` に `toolResultText` と break 削除を入れる。
-7. [ ] **Claude parser unit tests PASS**: build で確認する。
-8. [ ] **Verify (build + selective integration)**: Verification Plan を実行する。
-9. [ ] **総合判定**: 計画書 Verification Plan に結果を記入する。
-10. [ ] **Commit / far-knowledge / push**: 意味単位で commit。全成功後に record-far-knowledge → `git push`。
+1. [x] **Gateway unit tests (FAIL first)**: `convert_test.go` に R5 ケースを追加し、現行で FAIL することを確認する。既存 ToolUse テストの `Content` リテラルを `ToolResultString(...)` に合わせてコンパイル可能にする準備は、型変更ステップと同時でもよい（型変更前は string のまま書き、型変更時に直す）。
+2. [x] **Gateway types**: `types.go` に `ToolResultContent` / `ToolResultString` を追加し、`ContentBlock.Content` を差し替える。
+3. [x] **Gateway convert**: `convertImageSourceToDataURL` / `convertToolResultInnerBlocks` を追加し、`tool_result` / トップレベル `image` を更新する。
+4. [x] **Gateway unit tests PASS**: 関連単体が通ることを `./scripts/process/build.sh` で確認する。
+5. [x] **Claude parser unit tests (FAIL first)**: `protocol_test.go` に `TestParseJSONLinesEvents_ToolResultForms` を追加し FAIL を確認する。
+6. [x] **Claude parser implement**: `protocol.go` に `toolResultText` と break 削除を入れる。
+7. [x] **Claude parser unit tests PASS**: build で確認する。
+8. [x] **Verify (build + selective integration)**: Verification Plan を実行する。
+9. [x] **総合判定**: 計画書 Verification Plan に結果を記入する。
+10. [x] **Commit / far-knowledge / push**: 意味単位で commit。全成功後に record-far-knowledge → `git push`。
 
 ## Verification Plan
 
@@ -319,19 +319,21 @@ Windows（本環境）:
    ```
 2. **Integration (LLM Gateway リグレッション)**:
    ```bash
-   ./scripts/process/build.sh && ./scripts/process/integration_test.sh --categories "llm" --specify "TestLLMGateway|TestAnthropic"
+   ./scripts/process/build.sh && ./scripts/process/integration_test.sh --specify "TestLLMGateway|TestAnthropic"
    ```
 3. **Integration (Claude / tool_result 周辺リグレッション)**:
    ```bash
-   ./scripts/process/build.sh && ./scripts/process/integration_test.sh --categories "common" --specify "TestAgentservice|TestClaude|TestToolResult"
+   ./scripts/process/build.sh && ./scripts/process/integration_test.sh --specify "TestAgentservice|TestClaude|TestToolResult"
    ```
+
+> 注: 現行 `integration_test.sh` は `--categories` を持たないため、`--specify` のみを使う。
 
 Linux / Remote-SSH の場合:
 
 ```bash
 ./scripts/process/build.sh --skip-etc
-xvfb-run -a ./scripts/process/integration_test.sh --categories "llm" --specify "TestLLMGateway|TestAnthropic"
-xvfb-run -a ./scripts/process/integration_test.sh --categories "common" --specify "TestAgentservice|TestClaude|TestToolResult"
+xvfb-run -a ./scripts/process/integration_test.sh --specify "TestLLMGateway|TestAnthropic"
+xvfb-run -a ./scripts/process/integration_test.sh --specify "TestAgentservice|TestClaude|TestToolResult"
 ```
 
 *   **Log Verification**: 単体ログで `function_call_output` と image data URL の断言が通ること。統合側は既存 Anthropic/Gateway 経路の失敗がないこと。
@@ -363,7 +365,29 @@ xvfb-run -a ./scripts/process/integration_test.sh --categories "common" --specif
 
 ### 総合判定結果
 
-（実装・検証完了後に記入）
+**判定**: ✅ 動作確認完了
+
+#### テスト結果サマリ
+- Build pipeline: PASS
+- Gateway 単体 (`TestConvertMessage_ToolResult*` / omit empty content): PASS
+- Claude parser 単体 (`TestParseJSONLinesEvents_ToolResultForms`): PASS
+- Integration `--specify "TestLLMGateway|TestAnthropic"`: PASS
+- Integration `--specify "TestAgentservice|TestClaude|TestToolResult"`: PASS
+- 事実上スキップ: 0
+
+#### チェック項目の結果
+| # | チェック項目 | 結果 | 備考 |
+|---|------------|------|------|
+| 1 | スキップされたテスト | ✅ | なし |
+| 2 | 部分的なエラー | ✅ | 期待どおりの gateway ERROR ログ（gpt-6-astra effort 拒否）のみ |
+| 3 | 迂回処理による偽成功 | ✅ | OutputBlocks を直接断言。flatten 経路なし |
+| 4 | アダプタ・コンフィグの誤適用 | ✅ | 単体は ConvertToBifrost / ParseJSONLinesEvents を直接呼び出し |
+| 5 | テスト間の依存・順序問題 | ✅ | テーブル駆動の独立ケース |
+| 6 | カバレッジの妥当性 | ✅ | R1–R8 を単体でカバー。omitzero 回帰も追加 |
+| 7 | 外部システムの状態 | ✅ | Live Anthropic/OpenAI キー利用の統合も成功 |
+
+#### 判定理由
+仕様の受け入れ条件（image 配列の変換成功、string 回帰、parser の配列と複数 tool_result）を単体で証拠付きに確認し、関連統合も成功した。レスポンス JSON への `"content":null` 混入は `omitzero` + `IsZero` で解消済み。
 
 ## Documentation
 
