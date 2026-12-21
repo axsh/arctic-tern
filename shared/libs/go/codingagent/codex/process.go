@@ -22,6 +22,7 @@ import (
 
 const (
 	gracefulShutdownTimeout = 5 * time.Second
+	forceKillWaitTimeout    = 5 * time.Second
 	defaultIdleTimeoutSec   = 300
 	defaultMaxExecutionSec  = 3600
 )
@@ -36,6 +37,50 @@ type ProcessManager struct {
 	stdinMu     sync.Mutex
 	stopOnce    sync.Once
 	stopErr     error
+	waitOnce    sync.Once
+	waitDone    chan struct{}
+	waitErr     error
+}
+
+func normalizeWaitErr(err error) error {
+	if err == nil {
+		return nil
+	}
+	msg := err.Error()
+	if strings.Contains(msg, "Wait was already called") ||
+		strings.Contains(msg, "no child processes") ||
+		strings.Contains(msg, "waitid") {
+		return nil
+	}
+	return err
+}
+
+func (pm *ProcessManager) ensureWait() {
+	pm.waitOnce.Do(func() {
+		pm.waitDone = make(chan struct{})
+		go func() {
+			var err error
+			if pm.cmd != nil {
+				err = pm.cmd.Wait()
+			}
+			pm.waitErr = err
+			close(pm.waitDone)
+		}()
+	})
+}
+
+func (pm *ProcessManager) waitResult(timeout time.Duration) (error, bool) {
+	pm.ensureWait()
+	if timeout <= 0 {
+		<-pm.waitDone
+		return normalizeWaitErr(pm.waitErr), true
+	}
+	select {
+	case <-pm.waitDone:
+		return normalizeWaitErr(pm.waitErr), true
+	case <-time.After(timeout):
+		return nil, false
+	}
 }
 
 // WriteStdin writes additional input to the running CLI process.
@@ -363,6 +408,7 @@ func StartProcess(
 		logger:      log,
 		stdinWriter: stdinWriter,
 	}
+	pm.ensureWait()
 	stopAfterSandboxMu.Lock()
 	stopAfterSandbox = func() { pm.Stop() }
 	stopAfterSandboxMu.Unlock()
@@ -514,7 +560,9 @@ func StartProcess(
 		tracker.synthesizeIfNeeded(ch, procCtx, stderrBuf.String(), cfg.MaxToolResultBytes)
 
 		// R3: Check exit code and report stderr on failure.
-		if err := cmd.Wait(); err != nil {
+		// Wait is owned by ProcessManager so Stop cannot race a second cmd.Wait.
+		err, _ := pm.waitResult(0)
+		if err != nil {
 			if tracker.synthesizedSandboxReject() {
 				log.Debug("skipping process exit EventError after synthesized sandbox tool_result")
 			} else {
@@ -769,19 +817,25 @@ func (pm *ProcessManager) stopOnceBody() error {
 		if pm.cancel != nil {
 			pm.cancel()
 		}
+		if _, ok := pm.waitResult(forceKillWaitTimeout); !ok {
+			pm.logger.Warn("process stop wait timed out", "timeout", forceKillWaitTimeout.String())
+		}
 		err = nil
 	} else {
 		pm.cmd.Process.Signal(syscall.SIGTERM)
-		done := make(chan error, 1)
-		go func() { done <- pm.cmd.Wait() }()
-		select {
-		case err = <-done:
-		case <-time.After(gracefulShutdownTimeout):
+		if waitErr, ok := pm.waitResult(gracefulShutdownTimeout); ok {
+			err = waitErr
+		} else {
 			pm.logger.Debug("graceful shutdown timed out, killing process")
 			if pm.cancel != nil {
 				pm.cancel()
 			}
-			err = <-done
+			if waitErr, ok := pm.waitResult(forceKillWaitTimeout); ok {
+				err = waitErr
+			} else {
+				pm.logger.Warn("process stop wait timed out", "timeout", forceKillWaitTimeout.String())
+				err = nil
+			}
 		}
 	}
 
