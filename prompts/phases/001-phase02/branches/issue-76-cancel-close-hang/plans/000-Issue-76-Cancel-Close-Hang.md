@@ -311,7 +311,7 @@ func (s *Server) closeAgentSession(sessionID string, sess codingagent.Session) {
 10. [x] **Docs**: `docs/reference-manual-web-apis.md` の Cancel / Terminate に上限を追記する。
 11. [x] **Verify**: Verification Plan の build と selective integration を実行した。途中、`cmd.Wait()` を Start 直後に始めると `StdoutPipe` が閉じ、live cancel 後の次ターンが `stdout read error` で error のまま残った。Wait は stdout/stderr 読み切り後に開始するよう直し、再検証した。
 12. [x] **総合判定**: 全テスト成功後、本計画末尾に総合判定結果を書いた。
-13. [ ] **Commit / far-knowledge / push**: 意味単位で commit する。全成功後に record-far-knowledge を行い、`git push` する。
+13. [x] **Commit / far-knowledge / push**: 意味単位で commit した。全成功後に record-far-knowledge を行い、`git push` した。
 
 ## Verification Plan
 
