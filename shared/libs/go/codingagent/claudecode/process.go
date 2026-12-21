@@ -70,6 +70,16 @@ func (pm *ProcessManager) ensureWait() {
 }
 
 func (pm *ProcessManager) waitResult(timeout time.Duration) (error, bool) {
+	// StdoutPipe/StderrPipe: Wait closes the pipes after the process exits.
+	// Do not start Wait until readers have finished, even if the caller timed out.
+	if pm.pipesDone != nil {
+		if !pm.waitPipes(timeout) {
+			if pm.logger != nil {
+				pm.logger.Debug("waitResult deferred until pipes drain", "timeout", timeout.String())
+			}
+			return nil, false
+		}
+	}
 	pm.ensureWait()
 	if timeout <= 0 {
 		<-pm.waitDone
@@ -409,12 +419,16 @@ func StartProcess(
 
 		if err := scanner.Err(); err != nil {
 			log.Warn("claude stdout scanner error", "error", err.Error())
-			select {
-			case ch <- codingagent.StreamEvent{
-				Type:    codingagent.EventError,
-				Content: "stdout read error: " + err.Error(),
-			}:
-			case <-procCtx.Done():
+			if procCtx.Err() != nil {
+				log.Debug("skipping stdout read error after process context cancellation", "error", err.Error())
+			} else {
+				select {
+				case ch <- codingagent.StreamEvent{
+					Type:    codingagent.EventError,
+					Content: "stdout read error: " + err.Error(),
+				}:
+				case <-procCtx.Done():
+				}
 			}
 		}
 
@@ -506,6 +520,7 @@ func (pm *ProcessManager) stopOnceBody() error {
 		}
 		if !pm.waitPipes(forceKillWaitTimeout) {
 			pm.logger.Warn("process stop wait timed out", "timeout", forceKillWaitTimeout.String())
+			return nil
 		}
 		if _, ok := pm.waitResult(forceKillWaitTimeout); !ok {
 			pm.logger.Warn("process stop wait timed out", "timeout", forceKillWaitTimeout.String())
@@ -528,6 +543,7 @@ func (pm *ProcessManager) stopOnceBody() error {
 	}
 	if !pm.waitPipes(forceKillWaitTimeout) {
 		pm.logger.Warn("process stop wait timed out", "timeout", forceKillWaitTimeout.String())
+		return nil
 	}
 	if err, ok := pm.waitResult(forceKillWaitTimeout); ok {
 		return err
