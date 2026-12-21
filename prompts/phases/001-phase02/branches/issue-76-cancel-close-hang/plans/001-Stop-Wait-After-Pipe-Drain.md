@@ -121,7 +121,7 @@ func (pm *ProcessManager) stopOnceBody() error {
 6. [x] **Codex green**: 手順 4 の試験が通ることを確認する。
 7. [x] **Verify**: Verification Plan の build と live cancel 回帰を実行する。
 8. [x] **総合判定**: 全テスト成功後、本計画末尾に総合判定結果を書く。
-9. [/] **Commit / far-knowledge / push**: 意味単位で commit する。全成功後に record-far-knowledge を行い、`git push` する。
+9. [x] **Commit / far-knowledge / push**: 意味単位で commit する。全成功後に record-far-knowledge を行い、`git push` する。
 
 レッド確認は TDD の開発中確認であり、最終検証の代替にはしない。
 
