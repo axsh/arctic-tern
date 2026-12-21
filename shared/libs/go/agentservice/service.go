@@ -75,6 +75,7 @@ type Server struct {
 	toolHeartbeatInterval   time.Duration // 0 = DefaultToolHeartbeatInterval unless configured off
 	toolHeartbeatConfigured bool          // true when WithToolHeartbeatInterval was applied
 	usageMeter              *llmgateway.UsageMeter
+	sessionCloseTimeout     time.Duration
 }
 
 // ServerOption configures a Server.
@@ -175,6 +176,21 @@ func WithUsageMeter(m *llmgateway.UsageMeter) ServerOption {
 	return func(s *Server) {
 		s.usageMeter = m
 	}
+}
+
+const defaultSessionCloseTimeout = 10 * time.Second
+
+// WithSessionCloseTimeout overrides how long stop paths wait for agent Close.
+// Production zero value uses defaultSessionCloseTimeout (10s).
+func WithSessionCloseTimeout(d time.Duration) ServerOption {
+	return func(s *Server) { s.sessionCloseTimeout = d }
+}
+
+func (s *Server) closeTimeout() time.Duration {
+	if s.sessionCloseTimeout > 0 {
+		return s.sessionCloseTimeout
+	}
+	return defaultSessionCloseTimeout
 }
 
 func (s *Server) resolvedToolHeartbeatInterval() time.Duration {
@@ -379,7 +395,7 @@ func (s *Server) Shutdown(ctx context.Context) error {
 		if s.logger != nil {
 			s.logger.Debug("closing active session on shutdown", "session_id", id)
 		}
-		sess.Close()
+		s.closeAgentSession(id, sess)
 	}
 	s.activeSessions = make(map[string]codingagent.Session)
 	s.activeMu.Unlock()

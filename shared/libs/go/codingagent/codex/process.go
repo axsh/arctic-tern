@@ -22,6 +22,7 @@ import (
 
 const (
 	gracefulShutdownTimeout = 5 * time.Second
+	forceKillWaitTimeout    = 5 * time.Second
 	defaultIdleTimeoutSec   = 300
 	defaultMaxExecutionSec  = 3600
 )
@@ -36,6 +37,88 @@ type ProcessManager struct {
 	stdinMu     sync.Mutex
 	stopOnce    sync.Once
 	stopErr     error
+	waitOnce    sync.Once
+	waitDone    chan struct{}
+	waitErr     error
+	pipesDone   chan struct{}
+	pipesOnce   sync.Once
+}
+
+func normalizeWaitErr(err error) error {
+	if err == nil {
+		return nil
+	}
+	msg := err.Error()
+	if strings.Contains(msg, "Wait was already called") ||
+		strings.Contains(msg, "no child processes") ||
+		strings.Contains(msg, "waitid") {
+		return nil
+	}
+	return err
+}
+
+func (pm *ProcessManager) ensureWait() {
+	pm.waitOnce.Do(func() {
+		pm.waitDone = make(chan struct{})
+		go func() {
+			var err error
+			if pm.cmd != nil {
+				err = pm.cmd.Wait()
+			}
+			pm.waitErr = err
+			close(pm.waitDone)
+		}()
+	})
+}
+
+func (pm *ProcessManager) waitResult(timeout time.Duration) (error, bool) {
+	// StdoutPipe/StderrPipe: Wait closes the pipes after the process exits.
+	// Do not start Wait until readers have finished, even if the caller timed out.
+	if pm.pipesDone != nil {
+		if !pm.waitPipes(timeout) {
+			if pm.logger != nil {
+				pm.logger.Debug("waitResult deferred until pipes drain", "timeout", timeout.String())
+			}
+			return nil, false
+		}
+	}
+	pm.ensureWait()
+	if timeout <= 0 {
+		<-pm.waitDone
+		return normalizeWaitErr(pm.waitErr), true
+	}
+	select {
+	case <-pm.waitDone:
+		return normalizeWaitErr(pm.waitErr), true
+	case <-time.After(timeout):
+		return nil, false
+	}
+}
+
+// markPipesDone reports that stdout/stderr readers have finished. cmd.Wait must
+// not run before this when StdoutPipe/StderrPipe are in use: Wait closes those
+// pipes after the process exits.
+func (pm *ProcessManager) markPipesDone() {
+	if pm == nil || pm.pipesDone == nil {
+		return
+	}
+	pm.pipesOnce.Do(func() { close(pm.pipesDone) })
+}
+
+func (pm *ProcessManager) waitPipes(timeout time.Duration) bool {
+	if pm == nil || pm.pipesDone == nil {
+		return true
+	}
+	if timeout <= 0 {
+		<-pm.pipesDone
+		return true
+	}
+	select {
+	case <-pm.pipesDone:
+		return true
+	case <-time.After(timeout):
+		return false
+	}
 }
 
 // WriteStdin writes additional input to the running CLI process.
@@ -362,6 +445,7 @@ func StartProcess(
 		codexHome:   codexHome,
 		logger:      log,
 		stdinWriter: stdinWriter,
+		pipesDone:   make(chan struct{}),
 	}
 	stopAfterSandboxMu.Lock()
 	stopAfterSandbox = func() { pm.Stop() }
@@ -396,6 +480,7 @@ func StartProcess(
 	go func() {
 		defer close(ch)
 		defer cancel() // Option A: cancel procCtx when stdout closes so the timeout goroutine exits cleanly
+		defer pm.markPipesDone()
 		scanner := codingagent.NewLargeLineScanner(stdout, cfg.ScannerMaxTokenBytes)
 		resultEmitted := false
 		lastErrContent := ""
@@ -496,12 +581,16 @@ func StartProcess(
 
 		if err := scanner.Err(); err != nil {
 			log.Warn("codex stdout scanner error", "error", err.Error())
-			select {
-			case ch <- codingagent.StreamEvent{
-				Type:    codingagent.EventError,
-				Content: "stdout read error: " + err.Error(),
-			}:
-			case <-procCtx.Done():
+			if procCtx.Err() != nil {
+				log.Debug("skipping stdout read error after process context cancellation", "error", err.Error())
+			} else {
+				select {
+				case ch <- codingagent.StreamEvent{
+					Type:    codingagent.EventError,
+					Content: "stdout read error: " + err.Error(),
+				}:
+				case <-procCtx.Done():
+				}
 			}
 		}
 
@@ -510,11 +599,15 @@ func StartProcess(
 
 		// Close stdin before cmd.Wait() so the stdin copy goroutine can exit.
 		pm.closeStdin()
+		pm.markPipesDone()
 
 		tracker.synthesizeIfNeeded(ch, procCtx, stderrBuf.String(), cfg.MaxToolResultBytes)
 
 		// R3: Check exit code and report stderr on failure.
-		if err := cmd.Wait(); err != nil {
+		// Wait is owned by ProcessManager so Stop cannot race a second cmd.Wait.
+		// Wait starts only after pipes are drained; StdoutPipe forbids Wait earlier.
+		err, _ := pm.waitResult(0)
+		if err != nil {
 			if tracker.synthesizedSandboxReject() {
 				log.Debug("skipping process exit EventError after synthesized sandbox tool_result")
 			} else {
@@ -769,19 +862,32 @@ func (pm *ProcessManager) stopOnceBody() error {
 		if pm.cancel != nil {
 			pm.cancel()
 		}
+		if !pm.waitPipes(forceKillWaitTimeout) {
+			pm.logger.Warn("process stop wait timed out", "timeout", forceKillWaitTimeout.String())
+		} else if _, ok := pm.waitResult(forceKillWaitTimeout); !ok {
+			pm.logger.Warn("process stop wait timed out", "timeout", forceKillWaitTimeout.String())
+		}
 		err = nil
 	} else {
 		pm.cmd.Process.Signal(syscall.SIGTERM)
-		done := make(chan error, 1)
-		go func() { done <- pm.cmd.Wait() }()
-		select {
-		case err = <-done:
-		case <-time.After(gracefulShutdownTimeout):
+		pipesDone := pm.waitPipes(gracefulShutdownTimeout)
+		if !pipesDone {
 			pm.logger.Debug("graceful shutdown timed out, killing process")
 			if pm.cancel != nil {
 				pm.cancel()
 			}
-			err = <-done
+			pipesDone = pm.waitPipes(forceKillWaitTimeout)
+			if !pipesDone {
+				pm.logger.Warn("process stop wait timed out", "timeout", forceKillWaitTimeout.String())
+			}
+		}
+		if pipesDone {
+			if waitErr, ok := pm.waitResult(forceKillWaitTimeout); ok {
+				err = waitErr
+			} else {
+				pm.logger.Warn("process stop wait timed out", "timeout", forceKillWaitTimeout.String())
+				err = nil
+			}
 		}
 	}
 

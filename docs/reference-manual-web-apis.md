@@ -530,6 +530,8 @@ Aborts the current turn (cancels execution context, best-effort stops the agent 
 
 `client/v1`: `Session.CancelTurn(ctx)`.
 
+The server waits for agent session Close for up to **10 seconds**. If Close does not return, Tern still clears the execution registry, releases the turn gate, and returns HTTP 200 so the caller is not pinned on a stuck Close.
+
 - Unlike `interrupt`, `cancel` does **not** record the stopped turn's partial assistant / tool output into canonical history. Use `interrupt` when you want the interrupted progress preserved and a new turn to continue from it.
 - A `cancel` that arrives while an `interrupt` is still transitioning (old turn stopping, new turn not yet registered) waits for the transition to complete, then stops the **new** (replan) turn.
 
@@ -588,7 +590,7 @@ Common to both modes, the interrupt:
 
 ### 10. Terminate Session
 
-Forcefully stops and terminates the running session process (the agent process executing in the background). Sets session status to **`closed`**. Prefer **cancel** when you only need to free `active` / busy for resume on the same id.
+Forcefully stops and terminates the running session process (the agent process executing in the background). Sets session status to **`closed`**. Prefer **cancel** when you only need to free `active` / busy for resume on the same id. Like cancel, terminate waits at most **10 seconds** for agent session Close, then still marks the session closed.
 
 - **Method**: `POST`
 - **Path**: `/api/v1/sessions/:id/terminate`

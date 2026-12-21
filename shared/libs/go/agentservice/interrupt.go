@@ -303,7 +303,7 @@ func (s *Server) serveNativeInterrupt(w http.ResponseWriter, r *http.Request, st
 			exec.execCancel()
 		}
 		if exec.agentSess != nil {
-			_ = exec.agentSess.Close()
+			s.closeAgentSession(sessionID, exec.agentSess)
 		}
 		writeSessionBusy(w, codingagent.StatusActive)
 		return true
