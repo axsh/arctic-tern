@@ -110,6 +110,58 @@ func TestProcessManager_StdoutPipeReadableAfterProcessExit(t *testing.T) {
 	}
 }
 
+func TestProcessManager_StopDoesNotCloseStdoutBeforeDrain(t *testing.T) {
+	var cmd *exec.Cmd
+	if runtime.GOOS == "windows" {
+		cmd = exec.Command("ping", "-n", "30", "127.0.0.1")
+	} else {
+		cmd = exec.Command("sleep", "30")
+	}
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatalf("stdout pipe: %v", err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	pm := &ProcessManager{
+		cmd:       cmd,
+		cancel:    func() {},
+		logger:    newTestPM(t).logger,
+		pipesDone: make(chan struct{}),
+	}
+	t.Cleanup(func() {
+		pm.markPipesDone()
+		_, _ = pm.waitResult(5 * time.Second)
+	})
+
+	waitForStop(t, pm.Stop, 10*time.Second)
+
+	type readResult struct {
+		err error
+	}
+	done := make(chan readResult, 1)
+	go func() {
+		buf := make([]byte, 64)
+		_, readErr := stdout.Read(buf)
+		done <- readResult{err: readErr}
+	}()
+	select {
+	case res := <-done:
+		if res.err != nil && strings.Contains(res.err.Error(), "file already closed") {
+			t.Fatalf("stdout closed before drain: %v", res.err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("stdout read blocked after Stop")
+	}
+
+	_, _ = io.Copy(io.Discard, stdout)
+	pm.markPipesDone()
+	if _, ok := pm.waitResult(5 * time.Second); !ok {
+		t.Fatal("Wait did not complete after drain")
+	}
+}
+
 func TestCodexSession_ConcurrentClose(t *testing.T) {
 	pm := newTestPM(t)
 	s := &codexSession{id: "close-1", pm: pm}
