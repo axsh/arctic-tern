@@ -32,6 +32,7 @@ func newTestPM(t *testing.T) *ProcessManager {
 		cancel: func() {},
 		logger: logger.NewDefault(logger.LevelInfo),
 	}
+	pm.ensureWait()
 	t.Cleanup(func() { _ = pm.Stop() })
 	return pm
 }
