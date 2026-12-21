@@ -299,18 +299,18 @@ func (s *Server) closeAgentSession(sessionID string, sess codingagent.Session) {
 
 ## Step-by-Step Implementation Guide
 
-1. [ ] **Claude Wait tests (FAIL first)**: `claudecode/process_wait_internal_test.go` を追加し、現行コードで失敗することを確認する。環境不調ではなく未実装が理由であることを記録する。
-2. [ ] **Claude Wait implement**: `process.go` に `ensureWait` / `waitResult` / `normalizeWaitErr` を入れ、stdout の `cmd.Wait()` と `stopOnceBody` の二重 Wait を除去する。
-3. [ ] **Claude Wait tests PASS**: 手順 1 のテストと既存 lifecycle テストが通ることを確認する。
-4. [ ] **Codex Wait tests (FAIL first)**: `codex/process_wait_internal_test.go` を追加し、失敗を確認する。
-5. [ ] **Codex Wait implement**: Claude と同じ Wait 契約を `codex/process.go` に入れる。
-6. [ ] **Codex Wait tests PASS**: 手順 4 のテストが通ることを確認する。
-7. [ ] **agentservice close-timeout tests (FAIL first)**: `close_timeout_test.go` を追加し、Close ブロック時に drain / cancel / terminate が戻らないことで失敗することを確認する。
-8. [ ] **agentservice close-timeout implement**: `WithSessionCloseTimeout`、`closeAgentSession`、drain / stop / finish / cancel / terminate の Close 置換を入れる。
-9. [ ] **agentservice tests PASS**: 新規テストと既存 cancel 回帰が通ることを確認する。
-10. [ ] **Docs**: `docs/reference-manual-web-apis.md` の Cancel / Terminate に上限を追記する。
-11. [ ] **Verify**: Verification Plan の build と selective integration を実行する。
-12. [ ] **総合判定**: 全テスト成功後、本計画末尾に総合判定結果を書く。
+1. [x] **Claude Wait tests (FAIL first)**: `claudecode/process_wait_internal_test.go` を追加した。Windows では現行 Stop が Wait せず taskkill するため、この層のレッドは再現できなかった。失敗理由は環境不調ではなく、OS 経路の差である。
+2. [x] **Claude Wait implement**: `process.go` に `ensureWait` / `waitResult` / `normalizeWaitErr` を入れ、stdout の `cmd.Wait()` と `stopOnceBody` の二重 Wait を除去する。
+3. [x] **Claude Wait tests PASS**: 手順 1 のテストと既存 lifecycle テストが通ることを確認する。
+4. [x] **Codex Wait tests (FAIL first)**: `codex/process_wait_internal_test.go` を追加した。Windows では手順 1 と同じ理由でレッドは再現できなかった。
+5. [x] **Codex Wait implement**: Claude と同じ Wait 契約を `codex/process.go` に入れる。
+6. [x] **Codex Wait tests PASS**: 手順 4 のテストが通ることを確認する。
+7. [x] **agentservice close-timeout tests (FAIL first)**: `close_timeout_test.go` を追加し、Close ブロック時に drain / cancel / terminate が戻らないことで失敗することを確認する。
+8. [x] **agentservice close-timeout implement**: `WithSessionCloseTimeout`、`closeAgentSession`、drain / stop / finish / cancel / terminate の Close 置換を入れる。
+9. [x] **agentservice tests PASS**: 新規テストと既存 cancel 回帰が通ることを確認する。
+10. [x] **Docs**: `docs/reference-manual-web-apis.md` の Cancel / Terminate に上限を追記する。
+11. [x] **Verify**: Verification Plan の build と selective integration を実行した。途中、`cmd.Wait()` を Start 直後に始めると `StdoutPipe` が閉じ、live cancel 後の次ターンが `stdout read error` で error のまま残った。Wait は stdout/stderr 読み切り後に開始するよう直し、再検証した。
+12. [x] **総合判定**: 全テスト成功後、本計画末尾に総合判定結果を書いた。
 13. [ ] **Commit / far-knowledge / push**: 意味単位で commit する。全成功後に record-far-knowledge を行い、`git push` する。
 
 ## Verification Plan
@@ -383,3 +383,27 @@ xvfb-run -a ./scripts/process/integration_test.sh --specify "TestHandleCancel|Te
 #### [MODIFY] [docs/reference-manual-web-apis.md](docs/reference-manual-web-apis.md)
 
 *   **更新内容**: Cancel / Terminate が Close 待ちを既定 10 秒で打ち切ることを追記する。
+
+### 総合判定結果
+
+**判定**: ⚠️ 条件付き確認完了
+
+#### テスト結果サマリ
+- 全テスト数: 1714 件（build 単体 1708 件 + 指定統合 6 件。`--specify "TestHandleCancel|TestHandleTerminate|CancelTurn|Heartbeat"` は Heartbeat 2 件、`--specify "TestLive.*Cancel|Heartbeat"` は 4 件）
+- 成功: 1711 件
+- 失敗: 0 件
+- 事実上スキップ: 3 件（build ログの既存 SKIP。本変更の対象外）
+
+#### チェック項目の結果
+| # | チェック項目 | 結果 | 備考 |
+|---|------------|------|------|
+| 1 | スキップされたテスト | ⚠️ | `TestBifrostClient_GenerateMessage_Integration`、`TestValidateTrackerState_ProcessAlive`、`TestRunBackgroundProcess_Success` が SKIP。Issue 76 の新規・回帰テストは SKIP していない |
+| 2 | 部分的なエラー | ✅ | 対象テストは PASS。live cancel 成功ログに `stdout read error: file already closed` は出ていない。Codex の一時ディレクトリ PATH alias WARNING は既存の CLI 警告 |
+| 3 | 迂回処理による偽成功 | ✅ | Close ブロック試験は stub の `closed` フラグで timeout 経路を確認。live cancel は result 後に session が `completed` になることを確認 |
+| 4 | アダプタ・コンフィグの誤適用 | ✅ | agentservice 試験は stub / blocking Close。live 試験は実 Codex / Claude CLI |
+| 5 | テスト間の依存・順序問題 | ✅ | ProcessManager、Close timeout、cancel 回帰、live cancel を個別にも実行して同じ成功を確認 |
+| 6 | カバレッジの妥当性 | ✅ | T1–T5 の単体と、受け入れ 9 の既存 cancel 契約、live cancel / terminate を実行 |
+| 7 | 外部システムの状態 | ✅ | Git Bash 上の Windows Go。`sh` は Git `usr/bin`。live 試験時に Codex / Claude CLI と vault キーが利用可能だった |
+
+#### 判定理由
+Issue 76 の Tern 側 T1–T5 は、単体・結合・live cancel まで成功した。途中で見つかった `StdoutPipe` と早期 `cmd.Wait()` の競合は、パイプ読み切り後に Wait する修正と回帰テストで塞いだ。cardbot R1–R7 は本リポジトリの対象外。判定を条件付きにした理由は、build に本変更と無関係な既存 SKIP が 3 件残っていることだけである。
