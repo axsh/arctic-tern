@@ -38,6 +38,8 @@ type ProcessManager struct {
 	waitOnce    sync.Once
 	waitDone    chan struct{}
 	waitErr     error
+	pipesDone   chan struct{}
+	pipesOnce   sync.Once
 }
 
 func normalizeWaitErr(err error) error {
@@ -78,6 +80,32 @@ func (pm *ProcessManager) waitResult(timeout time.Duration) (error, bool) {
 		return normalizeWaitErr(pm.waitErr), true
 	case <-time.After(timeout):
 		return nil, false
+	}
+}
+
+// markPipesDone reports that stdout/stderr readers have finished. cmd.Wait must
+// not run before this when StdoutPipe/StderrPipe are in use: Wait closes those
+// pipes after the process exits.
+func (pm *ProcessManager) markPipesDone() {
+	if pm == nil || pm.pipesDone == nil {
+		return
+	}
+	pm.pipesOnce.Do(func() { close(pm.pipesDone) })
+}
+
+func (pm *ProcessManager) waitPipes(timeout time.Duration) bool {
+	if pm == nil || pm.pipesDone == nil {
+		return true
+	}
+	if timeout <= 0 {
+		<-pm.pipesDone
+		return true
+	}
+	select {
+	case <-pm.pipesDone:
+		return true
+	case <-time.After(timeout):
+		return false
 	}
 }
 
@@ -322,8 +350,8 @@ func StartProcess(
 		logger:      log,
 		stderrBuf:   &stderrBuf,
 		stdinWriter: stdinWriter,
+		pipesDone:   make(chan struct{}),
 	}
-	pm.ensureWait()
 
 	idleSec, maxSec := resolveTimeouts(cfg)
 	startedAt := time.Now()
@@ -353,6 +381,7 @@ func StartProcess(
 	go func() {
 		defer close(ch)
 		defer cancel() // Option A: cancel procCtx when stdout closes so the timeout goroutine exits cleanly
+		defer pm.markPipesDone()
 		scanner := codingagent.NewLargeLineScanner(stdout, cfg.ScannerMaxTokenBytes)
 		resultEmitted := false
 		for scanner.Scan() {
@@ -391,9 +420,11 @@ func StartProcess(
 
 		// Wait for stderr scanner to finish before calling cmd.Wait().
 		<-stderrDone
+		pm.markPipesDone()
 
 		// R4: Check exit code and report stderr on failure.
 		// Wait is owned by ProcessManager so Stop cannot race a second cmd.Wait.
+		// Wait starts only after pipes are drained; StdoutPipe forbids Wait earlier.
 		err, _ := pm.waitResult(0)
 		if err != nil {
 			errMsg := strings.TrimSpace(stderrBuf.String())
@@ -473,6 +504,9 @@ func (pm *ProcessManager) stopOnceBody() error {
 		if pm.cancel != nil {
 			pm.cancel()
 		}
+		if !pm.waitPipes(forceKillWaitTimeout) {
+			pm.logger.Warn("process stop wait timed out", "timeout", forceKillWaitTimeout.String())
+		}
 		if _, ok := pm.waitResult(forceKillWaitTimeout); !ok {
 			pm.logger.Warn("process stop wait timed out", "timeout", forceKillWaitTimeout.String())
 		}
@@ -482,13 +516,18 @@ func (pm *ProcessManager) stopOnceBody() error {
 	// Unix: send SIGTERM first
 	pm.cmd.Process.Signal(syscall.SIGTERM)
 
-	if err, ok := pm.waitResult(gracefulShutdownTimeout); ok {
-		return err
+	if pm.waitPipes(gracefulShutdownTimeout) {
+		if err, ok := pm.waitResult(gracefulShutdownTimeout); ok {
+			return err
+		}
 	}
 	// Force kill
 	pm.logger.Debug("graceful shutdown timed out, killing process")
 	if pm.cancel != nil {
 		pm.cancel()
+	}
+	if !pm.waitPipes(forceKillWaitTimeout) {
+		pm.logger.Warn("process stop wait timed out", "timeout", forceKillWaitTimeout.String())
 	}
 	if err, ok := pm.waitResult(forceKillWaitTimeout); ok {
 		return err

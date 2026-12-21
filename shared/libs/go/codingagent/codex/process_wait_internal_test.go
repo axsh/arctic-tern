@@ -1,8 +1,10 @@
 package codex
 
 import (
+	"io"
 	"os/exec"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
 )
@@ -70,6 +72,41 @@ func TestProcessManager_StopWhileWaitInFlight(t *testing.T) {
 	case <-waitDone:
 	case <-time.After(10 * time.Second):
 		t.Fatal("in-flight Wait did not return after Stop")
+	}
+}
+
+func TestProcessManager_StdoutPipeReadableAfterProcessExit(t *testing.T) {
+	var cmd *exec.Cmd
+	if runtime.GOOS == "windows" {
+		cmd = exec.Command("cmd", "/c", "echo", "hello")
+	} else {
+		cmd = exec.Command("echo", "hello")
+	}
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatalf("stdout pipe: %v", err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	pm := &ProcessManager{
+		cmd:       cmd,
+		cancel:    func() {},
+		logger:    newTestPM(t).logger,
+		pipesDone: make(chan struct{}),
+	}
+	// Do not start Wait until the pipe is fully read. cmd.Wait closes StdoutPipe
+	// after the process exits. ProcessState stays nil until Wait, so read to EOF.
+	buf, readErr := io.ReadAll(stdout)
+	if readErr != nil {
+		t.Fatalf("stdout read after process exit: %v (got %q)", readErr, buf)
+	}
+	if !strings.Contains(string(buf), "hello") {
+		t.Fatalf("stdout = %q, want hello", buf)
+	}
+	pm.markPipesDone()
+	if _, ok := pm.waitResult(5 * time.Second); !ok {
+		t.Fatal("Wait did not complete")
 	}
 }
 
