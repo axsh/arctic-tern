@@ -39,7 +39,7 @@ func (s *Server) stopInFlightTurn(ctx context.Context, exec *activeExecution, op
 	s.CancelExecution(exec.sessionID)
 	// 4. Best-effort close of the agent session.
 	if exec.agentSess != nil {
-		_ = exec.agentSess.Close()
+		s.closeAgentSession(exec.sessionID, exec.agentSess)
 	}
 	// 5-6. Append an explicit terminal (at most once) and let subscribers drain.
 	s.finishTurnRelay(exec, opts.terminal)

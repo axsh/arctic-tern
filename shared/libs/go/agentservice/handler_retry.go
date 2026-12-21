@@ -159,7 +159,7 @@ func (s *Server) stopExecOnDrainTimeout(sessionID string, exec *activeExecution)
 		}
 		exec.subMu.Unlock()
 		if exec.agentSess != nil {
-			_ = exec.agentSess.Close()
+			s.closeAgentSession(sessionID, exec.agentSess)
 		}
 	}
 	if exec != nil {
@@ -190,7 +190,7 @@ func (s *Server) sessionOptsWithResume(base []codingagent.SessionOption, session
 
 func (s *Server) closeAttempt(sessionID string, agentSess codingagent.Session) {
 	if agentSess != nil {
-		_ = agentSess.Close()
+		s.closeAgentSession(sessionID, agentSess)
 	}
 	s.UnregisterActiveSession(sessionID)
 }

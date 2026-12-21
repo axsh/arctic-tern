@@ -532,14 +532,14 @@ func (s *Server) finishExecution(exec *activeExecution, sessionID string, agentS
 	if exec != nil {
 		if cur, ok := s.execRegistry.Get(sessionID); ok && cur != exec {
 			if agentSess != nil {
-				_ = agentSess.Close()
+				s.closeAgentSession(sessionID, agentSess)
 			}
 			cleanup()
 			return
 		}
 	} else if _, ok := s.execRegistry.Get(sessionID); ok {
 		if agentSess != nil {
-			_ = agentSess.Close()
+			s.closeAgentSession(sessionID, agentSess)
 		}
 		cleanup()
 		return
@@ -551,7 +551,7 @@ func (s *Server) finishExecution(exec *activeExecution, sessionID string, agentS
 	}
 	s.ingestActiveTurn(sessionID)
 	if agentSess != nil {
-		_ = agentSess.Close()
+		s.closeAgentSession(sessionID, agentSess)
 	}
 	s.UnregisterActiveSession(sessionID)
 	s.UnregisterExecCancel(sessionID)
