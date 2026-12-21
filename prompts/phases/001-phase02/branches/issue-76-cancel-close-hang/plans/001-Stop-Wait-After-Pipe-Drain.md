@@ -113,15 +113,15 @@ func (pm *ProcessManager) stopOnceBody() error {
 
 ## Step-by-Step Implementation Guide
 
-1. [ ] **Claude red test**: `claudecode/process_wait_internal_test.go` に `TestProcessManager_StopDoesNotCloseStdoutBeforeDrain` を追加する。現行コードで実行し、`file already closed` で失敗することを確認する。失敗理由が環境不調ではないことを記録する。
-2. [ ] **Claude implement**: `claudecode/process.go` の `waitResult`、`stopOnceBody`、stdout scanner 分岐を直す。
-3. [ ] **Claude green**: 手順 1 の試験と既存 Wait / Stop 試験が通ることを確認する。
-4. [ ] **Codex red test**: `codex/process_wait_internal_test.go` に同じ試験を追加し、現行 Codex コードで失敗することを確認する。
-5. [ ] **Codex implement**: `codex/process.go` に Claude と同じ契約を入れる。
-6. [ ] **Codex green**: 手順 4 の試験が通ることを確認する。
-7. [ ] **Verify**: Verification Plan の build と live cancel 回帰を実行する。
-8. [ ] **総合判定**: 全テスト成功後、本計画末尾に総合判定結果を書く。
-9. [ ] **Commit / far-knowledge / push**: 意味単位で commit する。全成功後に record-far-knowledge を行い、`git push` する。
+1. [x] **Claude red test**: `claudecode/process_wait_internal_test.go` に `TestProcessManager_StopDoesNotCloseStdoutBeforeDrain` を追加する。現行コードで実行し、`file already closed` で失敗することを確認する。失敗理由が環境不調ではないことを記録する。
+2. [x] **Claude implement**: `claudecode/process.go` の `waitResult`、`stopOnceBody`、stdout scanner 分岐を直す。
+3. [x] **Claude green**: 手順 1 の試験と既存 Wait / Stop 試験が通ることを確認する。
+4. [x] **Codex red test**: `codex/process_wait_internal_test.go` に同じ試験を追加し、現行 Codex コードで失敗することを確認する。
+5. [x] **Codex implement**: `codex/process.go` に Claude と同じ契約を入れる。
+6. [x] **Codex green**: 手順 4 の試験が通ることを確認する。
+7. [x] **Verify**: Verification Plan の build と live cancel 回帰を実行する。
+8. [x] **総合判定**: 全テスト成功後、本計画末尾に総合判定結果を書く。
+9. [/] **Commit / far-knowledge / push**: 意味単位で commit する。全成功後に record-far-knowledge を行い、`git push` する。
 
 レッド確認は TDD の開発中確認であり、最終検証の代替にはしない。
 
@@ -180,3 +180,39 @@ xvfb-run -a ./scripts/process/integration_test.sh --specify "TestLive.*Cancel|He
 ## Documentation
 
 公開 API 文書の Cancel / Terminate 上限は仕様 000 で更新済みであり、本計画では変更しない。
+
+### レッド記録
+
+現行コード（修正前）で次を実行した。
+
+```bash
+cd shared/libs/go
+go test ./codingagent/claudecode/ ./codingagent/codex/ -count=1 -v -run 'TestProcessManager_StopDoesNotCloseStdoutBeforeDrain'
+```
+
+* Claude: `process stop wait timed out timeout=5s` のあと `stdout closed before drain: read |0: file already closed`（5.56s）。失敗理由は Stop 打ち切り後の Wait による pipe close であり、環境不調ではない。
+* Codex: 同じ Warn のあと `stdout closed before drain: read |0: file already closed`（5.55s）。
+
+### 総合判定結果
+
+**判定**: ⚠️ 条件付き確認完了
+
+#### テスト結果サマリ
+- 全テスト数: 1714 件（build 単体 1710 件相当のうち PASS 1707 + SKIP 3、指定統合 4 件）
+- 成功: 1711 件（単体 PASS 1707 + 統合 4）
+- 失敗: 0 件
+- 事実上スキップ: 3 件（build ログの既存 SKIP。本変更の対象外）
+
+#### チェック項目の結果
+| # | チェック項目 | 結果 | 備考 |
+|---|------------|------|------|
+| 1 | スキップされたテスト | ⚠️ | `TestBifrostClient_GenerateMessage_Integration`、`TestValidateTrackerState_ProcessAlive`、`TestRunBackgroundProcess_Success` が SKIP。本仕様の新規・回帰テストは SKIP していない |
+| 2 | 部分的なエラー | ✅ | 新規試験は修正前に `file already closed` で失敗し、修正後は PASS。live cancel を 2 回実行し、両回とも `file already closed` / `stdout read error` / `process stop wait timed out` は出ていない。Codex の一時ディレクトリ PATH alias WARNING は既存の CLI 警告 |
+| 3 | 迂回処理による偽成功 | ✅ | 新規試験は実 StdoutPipe を使い、Stop 復帰後の Read が閉じられていないことを見る。live cancel は result 後に resume が `[DONE]` まで進む |
+| 4 | アダプタ・コンフィグの誤適用 | ✅ | 単体は Claude / Codex の ProcessManager。live は実 Codex / Claude CLI |
+| 5 | テスト間の依存・順序問題 | ✅ | 新規試験、既存 Wait / Stop / Close、build、live を個別にも実行して同じ成功を確認 |
+| 6 | カバレッジの妥当性 | ✅ | S1–S5 の単体と、受け入れの live cancel resume を実行。cardbot R1–R7 は対象外 |
+| 7 | 外部システムの状態 | ✅ | Git Bash 上の Windows Go。live 試験時に Codex / Claude CLI と vault キーが利用可能だった |
+
+#### 判定理由
+仕様 001 の Stop 打ち切り後も pipe 読み切り前に Wait しない契約は、レッド試験の再現、修正後の単体、全体ビルド、live cancel 2 回まで成功した。判定を条件付きにした理由は、build に本変更と無関係な既存 SKIP が 3 件残っていることだけである。
