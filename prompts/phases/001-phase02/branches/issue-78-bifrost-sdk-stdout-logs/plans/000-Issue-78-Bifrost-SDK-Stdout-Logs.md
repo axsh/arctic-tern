@@ -16,7 +16,7 @@ None.
 
 | Requirement (from Spec) | Implementation Point (Section/File) |
 | :--- | :--- |
-| 必須 1 カスタム logger 付き起動・停止で Bifrost ログが stdout に出ない | Proposed Changes > `bifrost_driver.go` `initBifrostSDK`。テスト `TestBifrostDriver_ShutdownDoesNotWriteBifrostJSONToStdout` / `TestLLMGateway_BifrostLogsStayOffStdout` |
+| 必須 1 カスタム logger 付き起動・停止で Bifrost ログが stdout に出ない | Proposed Changes > `bifrost_driver.go` `initBifrostSDK`。テスト `TestBifrostDriver_ShutdownDoesNotWriteBifrostJSONToStdout` / `TestLLMGateway_BifrostLoggerKeepsLogsOffStdout` |
 | 必須 2 Bifrost ログを渡した logger へ転送。下げたレベルは写像後が有効なとき記録 | Proposed Changes > `bifrost_logger.go`。テスト `TestBifrostLoggerAdapter_MapsLevels` / `TestBifrostDriver_ShutdownForwardsLogsWhenDebugEnabled` |
 | 必須 3 `ReloadProfiles` 後も同じ logger 方針 | Proposed Changes > `ReloadProfiles` は既存どおり `initBifrostSDK` を呼ぶ。テスト `TestBifrostDriver_ReloadProfilesKeepsLoggerOffStdout` |
 | 必須 4 `log` が nil でも panic しない | Proposed Changes > `newBifrostLoggerAdapter`。テスト `TestBifrostLoggerAdapter_NilLogDoesNotPanic` / `TestInitBifrostSDK_NilLogDoesNotPanic` |
@@ -227,7 +227,7 @@ func initBifrostSDK(account *BifrostAccount, log logger.Logger) (*bifrost.Bifros
 *   **Description**: Issue 手順 1, 2, 4, 5, 6 を、live モデル呼び出しなしで再現する。手順 3 は vault / CLI があるときの追加確認とし、必須にしない。
 *   **Technical Design**: `tests/llm_gateway_error_log_test.go` の一時 config（`llm_gateway` + `model_profiles_path`）を流用する。`server.New(WithConfigPath, WithLogger(captureLogger))` → `Launch` → `Shutdown`。stdout パイプで Bifrost JSON を探す。
 *   **Logic**:
-    *   テスト名は `TestLLMGateway_BifrostLogsStayOffStdout`。`--specify "TestBifrost|TestLLMGateway.*Logger|BifrostSDK"` に掛かるようにする。
+    *   テスト名は `TestLLMGateway_BifrostLoggerKeepsLogsOffStdout`。`--specify "TestBifrost|TestLLMGateway.*Logger|BifrostSDK"` に掛かるようにする。
     *   capture logger に Tern 自身の起動・停止ログが届くこと。
     *   Debug capture なら、SDK が停止行を出した場合にその本文が logger 側にあること。出ない場合は stdout 非汚染を正とする。
     *   live 呼び出しは行わない。
@@ -248,16 +248,16 @@ func initBifrostSDK(account *BifrostAccount, log logger.Logger) (*bifrost.Bifros
 
 ## Step-by-Step Implementation Guide
 
-1. [ ] **Adapter tests (FAIL first)**: `bifrost_logger_test.go` を追加する。型が無い、または写像が未実装で失敗することを確認する。失敗理由をレッド記録に書く。
-2. [ ] **Adapter implement**: `bifrost_logger.go` を追加し、手順 1 のテストを通す。
-3. [ ] **Driver tests (FAIL first)**: `bifrost_driver_test.go` に stdout / Reload / nil テストを足す。現行 `Logger: nil` のため、Shutdown で Bifrost JSON が stdout に出て失敗することを確認する。
-4. [ ] **Driver implement**: `initBifrostSDK` が `newBifrostLoggerAdapter(log)` を渡す。
-5. [ ] **Driver tests PASS**: 手順 3 と既存 driver テストが通る。
-6. [ ] **Integration test**: `tests/llm_gateway_bifrost_logger_test.go` を追加し、実装後に通ることを確認する。実装前に足した場合は stdout 汚染で失敗することを確認する。
-7. [ ] **Docs**: use-cases / examples / architecture を更新する。
-8. [ ] **Verify**: Verification Plan の build と selective integration を実行する。
-9. [ ] **総合判定**: 全テスト成功後、本計画末尾に総合判定結果を書く。
-10. [ ] **Commit / far-knowledge / push**: 意味単位で commit する。全成功後に record-far-knowledge を行い、`git push` する。
+1. [x] **Adapter tests (FAIL first)**: `bifrost_logger_test.go` を追加する。型が無い、または写像が未実装で失敗することを確認する。失敗理由をレッド記録に書く。
+2. [x] **Adapter implement**: `bifrost_logger.go` を追加し、手順 1 のテストを通す。
+3. [x] **Driver tests (FAIL first)**: `bifrost_driver_test.go` に stdout / Reload / nil テストを足す。現行 `Logger: nil` のため、Shutdown で Bifrost JSON が stdout に出て失敗することを確認する。
+4. [x] **Driver implement**: `initBifrostSDK` が `newBifrostLoggerAdapter(log)` を渡す。
+5. [x] **Driver tests PASS**: 手順 3 と既存 driver テストが通る。
+6. [x] **Integration test**: `tests/llm_gateway_bifrost_logger_test.go` を追加し、実装後に通ることを確認する。実装前に足した場合は stdout 汚染で失敗することを確認する。
+7. [x] **Docs**: use-cases / examples / architecture を更新する。
+8. [x] **Verify**: Verification Plan の build と selective integration を実行する。
+9. [x] **総合判定**: 全テスト成功後、本計画末尾に総合判定結果を書く。
+10. [/] **Commit / far-knowledge / push**: 意味単位で commit する。全成功後に record-far-knowledge を行い、`git push` する。
 
 ## Verification Plan
 
@@ -293,7 +293,7 @@ Windows（本環境）:
 
 #### [NEW] [tests/llm_gateway_bifrost_logger_test.go](tests/llm_gateway_bifrost_logger_test.go)
 
-*   **テストケース**: `TestLLMGateway_BifrostLogsStayOffStdout`
+*   **テストケース**: `TestLLMGateway_BifrostLoggerKeepsLogsOffStdout`
 *   **検証ポイント**: カスタム logger 付き Launch / Shutdown のあと、stdout に Bifrost default JSON が無く、Tern ログは capture logger に届く
 
 ### テスト項目設計（ボトムアップ）とセルフレビュー
@@ -302,7 +302,7 @@ Windows（本環境）:
 | :--- | :--- | :--- |
 | 1 | C: adapter 写像 | `TestBifrostLoggerAdapter_*` |
 | 2 | B: driver Init / Shutdown / Reload | `TestBifrostDriver_Shutdown*` / `ReloadProfilesKeepsLoggerOffStdout` / `TestInitBifrostSDK_NilLogDoesNotPanic` |
-| 3 | A: 埋め込み server | `TestLLMGateway_BifrostLogsStayOffStdout` |
+| 3 | A: 埋め込み server | `TestLLMGateway_BifrostLoggerKeepsLogsOffStdout` |
 | 回帰 | 既存 driver | `TestBifrostDriver_New` ほか |
 
 観点チェックリスト (§8.3): 1 正常系（写像と Shutdown）✅、2 異常・境界（nil、Fatal、Sprintf）✅、3 外部連携（実 Bifrost Init / Shutdown）✅、4 データ一貫性 N/A、5 状態遷移（Reload 後の再 Init）✅、6 設定（WithLogger）✅、7 副作用（stdout 汚染なし、Fatal で落ちない）✅。
@@ -334,8 +334,34 @@ Windows（本環境）:
 
 ## レッド記録
 
-実装前に記入する。
+| 試験 | 結果 | 落ちた理由 |
+| :--- | :--- | :--- |
+| `TestBifrostLoggerAdapter_*` | FAIL（build failed） | `undefined: newBifrostLoggerAdapter`。adapter がまだ無い。環境不調ではない |
+| `TestBifrostDriver_ShutdownDoesNotWriteBifrostJSONToStdout` | FAIL | stdout に `closing all request channels...` / `all request channels closed` の Bifrost JSON が出た。`Logger: nil` のため |
+| `TestBifrostDriver_ShutdownForwardsLogsWhenDebugEnabled` | FAIL | 同上 |
+| `TestBifrostDriver_ReloadProfilesKeepsLoggerOffStdout` | FAIL | Reload の Shutdown でも同じ JSON が stdout に出た |
+| `TestInitBifrostSDK_NilLogDoesNotPanic` | PASS（修正前） | 修正前は `log` 未使用のため panic しない。修正後は stdout 非汚染も見る |
 
 ## 総合判定結果
 
-実装・検証後に記入する。
+**判定**: ⚠️ 条件付き確認完了
+
+#### テスト結果サマリ
+- 全テスト数: build 単体 1717 件成功 + 指定統合。`--specify "TestBifrost|TestLLMGateway.*Logger|BifrostSDK"` は 1 件。gateway 回帰は live 1 件を除き成功
+- 成功: build 1717 件、logger 統合 1 件、gateway 回帰（3100 を使わない試験）
+- 失敗: 0 件（最終再実行）
+- 事実上スキップ: build の既存 SKIP 3 件。`TestLLMGateway_Responses_AdditionalTools_LiveOpenAI` は本環境で port 3100 が無関係な `qvc.exe` に占有されており未実行
+
+#### チェック項目の結果
+| # | チェック項目 | 結果 | 備考 |
+|---|------------|------|------|
+| 1 | スキップされたテスト | ⚠️ | `TestBifrostClient_GenerateMessage_Integration` など既存 SKIP 3 件。本件の新規試験は SKIP していない |
+| 2 | 部分的なエラー | ✅ | 対象試験は PASS。修正後の Shutdown で Bifrost JSON は stdout に出ていない |
+| 3 | 迂回処理による偽成功 | ✅ | stdout パイプで Bifrost default JSON を直接探し、capture logger への Debug 転送も確認した |
+| 4 | アダプタ・コンフィグの誤適用 | ✅ | `initBifrostSDK` が adapter を渡し、`ReloadProfiles` 後も同じ経路を通る |
+| 5 | テスト間の依存・順序問題 | ✅ | adapter、driver、埋め込み server を個別にも実行して成功した |
+| 6 | カバレッジの妥当性 | ⚠️ | 必須要件の単体・結合は揃っている。live モデル呼び出しは仕様どおり必須ではない。port 3100 衝突で LiveOpenAI は未実行 |
+| 7 | 外部システムの状態 | ⚠️ | Git Bash / Windows。port 3100 は `C:\Users\yamya\myprog\quevico\bin\qvc.exe` が LISTEN していた。初回 build の `TestHandleSendMessage_CodexRetryableProcessRetriesSameResume` は再実行で成功した一過性失敗 |
+
+#### 判定理由
+Issue 78 の受け入れ条件は、adapter 単体、driver の Shutdown / Reload / nil、埋め込み server の結合試験で確認した。条件付きにした理由は、build の既存 SKIP、3100 占有による live 試験未実行、初回 build の一過性失敗である。
