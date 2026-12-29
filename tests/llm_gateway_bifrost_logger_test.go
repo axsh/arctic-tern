@@ -14,7 +14,7 @@ import (
 	"github.com/axsh/arctic-tern/server"
 )
 
-func TestLLMGateway_BifrostLogsStayOffStdout(t *testing.T) {
+func TestLLMGateway_BifrostLoggerKeepsLogsOffStdout(t *testing.T) {
 	log := &captureLogger{}
 	stdout := captureProcessStdout(t, func() {
 		startAndStopGatewayWithLogger(t, log)
