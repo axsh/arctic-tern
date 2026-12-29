@@ -1,7 +1,11 @@
 package llmgateway
 
 import (
+	"bytes"
 	"context"
+	"io"
+	"os"
+	"strings"
 	"testing"
 
 	"github.com/axsh/arctic-tern/shared/libs/go/config"
@@ -189,4 +193,135 @@ func TestBifrostDriver_BifrostSDK_ReloadProfiles(t *testing.T) {
 
 	// Clean up
 	driver.bifrostSDK.Shutdown()
+}
+
+func captureStdout(t *testing.T, fn func()) string {
+	t.Helper()
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatalf("pipe: %v", err)
+	}
+	old := os.Stdout
+	os.Stdout = w
+	fn()
+	_ = w.Close()
+	os.Stdout = old
+	var buf bytes.Buffer
+	_, _ = io.Copy(&buf, r)
+	_ = r.Close()
+	return buf.String()
+}
+
+func bifrostShutdownJSONOnStdout(s string) bool {
+	return strings.Contains(s, `"message":"closing all request channels..."`) ||
+		strings.Contains(s, `"message":"all request channels closed"`) ||
+		strings.Contains(s, "closing all request channels...") ||
+		strings.Contains(s, "all request channels closed")
+}
+
+func TestBifrostDriver_ShutdownDoesNotWriteBifrostJSONToStdout(t *testing.T) {
+	cap := &captureLogger{}
+	out := captureStdout(t, func() {
+		cfg := &config.AppConfig{}
+		driver, err := NewBifrostDriver(cfg, testProfiles(), nil, cap)
+		if err != nil {
+			t.Errorf("NewBifrostDriver: %v", err)
+			return
+		}
+		ctx := context.Background()
+		if err := driver.Launch(ctx); err != nil {
+			t.Errorf("Launch: %v", err)
+			return
+		}
+		if err := driver.Shutdown(ctx); err != nil {
+			t.Errorf("Shutdown: %v", err)
+		}
+	})
+	if bifrostShutdownJSONOnStdout(out) {
+		t.Fatalf("Bifrost default logger wrote shutdown JSON to stdout: %s", out)
+	}
+}
+
+func TestBifrostDriver_ShutdownForwardsLogsWhenDebugEnabled(t *testing.T) {
+	cap := &captureLogger{}
+	var stdout string
+	stdout = captureStdout(t, func() {
+		cfg := &config.AppConfig{}
+		driver, err := NewBifrostDriver(cfg, testProfiles(), nil, cap)
+		if err != nil {
+			t.Errorf("NewBifrostDriver: %v", err)
+			return
+		}
+		ctx := context.Background()
+		if err := driver.Launch(ctx); err != nil {
+			t.Errorf("Launch: %v", err)
+			return
+		}
+		if err := driver.Shutdown(ctx); err != nil {
+			t.Errorf("Shutdown: %v", err)
+		}
+	})
+	if bifrostShutdownJSONOnStdout(stdout) {
+		t.Fatalf("Bifrost default logger wrote shutdown JSON to stdout: %s", stdout)
+	}
+
+	forwarded := false
+	for _, e := range cap.snapshot() {
+		if strings.Contains(e.msg, "closing all request channels") ||
+			strings.Contains(e.msg, "all request channels closed") {
+			forwarded = true
+			if e.level != "debug" {
+				t.Errorf("shutdown message %q reached level %q, want debug", e.msg, e.level)
+			}
+		}
+	}
+	if bifrostShutdownJSONOnStdout(stdout) {
+		t.Fatal("stdout still contains Bifrost shutdown JSON")
+	}
+	if !forwarded {
+		t.Fatal("expected Bifrost shutdown messages to be forwarded to the capture logger")
+	}
+}
+
+func TestBifrostDriver_ReloadProfilesKeepsLoggerOffStdout(t *testing.T) {
+	cap := &captureLogger{}
+	out := captureStdout(t, func() {
+		cfg := &config.AppConfig{}
+		driver, err := NewBifrostDriver(cfg, testProfiles(), nil, cap)
+		if err != nil {
+			t.Errorf("NewBifrostDriver: %v", err)
+			return
+		}
+		driver.ReloadProfiles(testProfiles())
+		ctx := context.Background()
+		if err := driver.Launch(ctx); err != nil {
+			t.Errorf("Launch: %v", err)
+			return
+		}
+		if err := driver.Shutdown(ctx); err != nil {
+			t.Errorf("Shutdown: %v", err)
+		}
+	})
+	if bifrostShutdownJSONOnStdout(out) {
+		t.Fatalf("after ReloadProfiles, Bifrost default logger wrote shutdown JSON to stdout: %s", out)
+	}
+}
+
+func TestInitBifrostSDK_NilLogDoesNotPanic(t *testing.T) {
+	out := captureStdout(t, func() {
+		account := NewBifrostAccount(testProfiles(), nil, nil)
+		sdk, err := initBifrostSDK(account, nil)
+		if err != nil {
+			t.Errorf("initBifrostSDK(nil log): %v", err)
+			return
+		}
+		if sdk == nil {
+			t.Error("expected bifrost SDK")
+			return
+		}
+		sdk.Shutdown()
+	})
+	if bifrostShutdownJSONOnStdout(out) {
+		t.Fatalf("nil log fell back to Bifrost default stdout logger: %s", out)
+	}
 }
