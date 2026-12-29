@@ -9,7 +9,7 @@ This guide covers prerequisites, building Tern from source, vault setup, configu
 
 | Requirement | Version | Notes |
 | --- | --- | --- |
-| Go | 1.26 or later | `go.mod` specifies `go 1.26.3` |
+| Go | 1.27 or later | `go.mod` specifies `go 1.27.0` |
 | Git | 2.x or later | Used for submodule checkout |
 | Docker / Docker Compose | Docker 20.10+ / Compose v2+ | Only required for container deployment |
 | Claude Code CLI | 2.1.x or later | Update with `claude update` |
@@ -68,7 +68,7 @@ $ ./bin/vault-cli status
 
 **Option B: Environment Variables** (recommended for Docker / CI)
 
-Set `vault.backend: "env"` in your `config.yaml`, then export API keys as environment variables.
+Set `vault.backends: [env]` in your `config.yaml`, then export API keys as environment variables. The singular `vault.backend` field is no longer supported.
 Vault references in `model_profiles.yaml` are mapped to environment variable names automatically:
 
 ```bash
@@ -98,7 +98,7 @@ llm_gateway:
   port: 14000
   model_profiles_path: "model_profiles.yaml"
 vault:
-  backend: "keyring"
+  backends: [keyring]
 agent_service:
   port: 3100
 log:

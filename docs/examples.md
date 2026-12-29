@@ -17,10 +17,13 @@ srv.Launch(ctx)
 defer srv.Shutdown(ctx)
 ```
 
-To keep Bifrost SDK logs off stdout, inject a logger:
+To keep Bifrost SDK logs off stdout, inject a `logger.Logger`:
 
 ```go
-srv, err := server.New(server.WithConfigPath("config.yaml"), server.WithLogger(customLogger))
+srv, err := server.New(
+    server.WithConfigPath("config.yaml"),
+    server.WithLogger(customLogger), // customLogger implements logger.Logger
+)
 ```
 
 `Launch` also fetches LLMGP `GET /v1/models` into the Agent Service cache (`default_model` and the model list). Callers do not need to call `FetchModelsFromGateway` themselves. CreateSession may omit `model` to use that gateway default (see [docs/reference-manual-web-apis.md](reference-manual-web-apis.md)).
