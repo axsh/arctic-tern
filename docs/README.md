@@ -17,6 +17,7 @@ Documentation hub for Tern. Start with [Getting Started](getting-started.md) if 
 * [Architecture](architecture.md) — CAWA, LLMGP, integration layer
 * [SSE chunk protocol](sse-chunk-protocol.md)
 * [Client SSE tool_input](client-sse-tool-input.md)
+* [Issue #26 verification](issue-26-verification.md) — SSE chunking and session-status traceability
 
 ## API Reference
 

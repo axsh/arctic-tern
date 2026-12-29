@@ -43,6 +43,10 @@ Built binaries are placed in the `bin/` directory:
 | `bin/vault-cli` | Key Vault management CLI |
 | `bin/minimal-server` | Minimal server example |
 | `bin/minimal-client` | Minimal client example |
+| `bin/voice_demo` | Voice demo Example (`features/voice_demo`) |
+| `bin/log-viewer` | WebSocket log viewer |
+
+`./scripts/process/build.sh` builds every `features/*/go.mod` into `bin/<feature-name>`, including internal tools such as `bin/overkill`.
 
 ---
 
@@ -90,6 +94,8 @@ Configuration files are located in the `settings/` directory:
 
 * `settings/example/` -- Minimal configuration for getting started
 * `settings/demo/` -- Full-featured configuration for development
+
+The YAML below is a tutorial sample. For a complete checked-in file, copy `settings/example/config.yaml` and `settings/example/model_profiles.yaml`, or use the demo pair under `settings/demo/`.
 
 Create a `config.yaml`:
 
@@ -170,6 +176,8 @@ tern server started and running...
 The server exposes:
 * CAWA Agent Service on port `3100` (configurable via `agent_service.port`)
 * LLM Gateway on port `14000` (configurable via `llm_gateway.port`)
+
+When you embed Tern in another process, pass `server.WithLogger` if stdout must stay machine-readable. Bifrost SDK logs then follow that logger instead of being written directly to stdout. See [Use Cases](use-cases.md) and [Examples](examples.md).
 
 ### 4. Run a task with ternctl
 
