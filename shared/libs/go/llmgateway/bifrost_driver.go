@@ -78,7 +78,7 @@ func NewBifrostDriver(
 func initBifrostSDK(account *BifrostAccount, log logger.Logger) (*bifrost.Bifrost, error) {
 	bifrostCfg := bifrostSchemas.BifrostConfig{
 		Account:         account,
-		Logger:          nil, // use Bifrost default logger
+		Logger:          newBifrostLoggerAdapter(log),
 		InitialPoolSize: 10,  // small pool — tern has low concurrency
 	}
 	bi, err := bifrost.Init(context.Background(), bifrostCfg)

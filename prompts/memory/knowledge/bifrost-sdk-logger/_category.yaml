@@ -1,0 +1,5 @@
+category_id: bifrost-sdk-logger
+title: Bifrost SDK logs must go through Tern logger
+description: LLM gateway must pass a Bifrost logger adapter so SDK logs follow Tern logger and never write JSON to stdout
+created_at: 2026-12-29T07:42:43.7868657Z
+last_updated: 2026-12-29T07:42:43.7868657Z

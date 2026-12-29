@@ -9,7 +9,7 @@ This guide covers prerequisites, building Tern from source, vault setup, configu
 
 | Requirement | Version | Notes |
 | --- | --- | --- |
-| Go | 1.26 or later | `go.mod` specifies `go 1.26.3` |
+| Go | 1.27 or later | `go.mod` specifies `go 1.27.0` |
 | Git | 2.x or later | Used for submodule checkout |
 | Docker / Docker Compose | Docker 20.10+ / Compose v2+ | Only required for container deployment |
 | Claude Code CLI | 2.1.x or later | Update with `claude update` |
@@ -43,6 +43,10 @@ Built binaries are placed in the `bin/` directory:
 | `bin/vault-cli` | Key Vault management CLI |
 | `bin/minimal-server` | Minimal server example |
 | `bin/minimal-client` | Minimal client example |
+| `bin/voice_demo` | Voice demo Example (`features/voice_demo`) |
+| `bin/log-viewer` | WebSocket log viewer |
+
+`./scripts/process/build.sh` builds every `features/*/go.mod` into `bin/<feature-name>`, including internal tools such as `bin/overkill`.
 
 ---
 
@@ -68,7 +72,7 @@ $ ./bin/vault-cli status
 
 **Option B: Environment Variables** (recommended for Docker / CI)
 
-Set `vault.backend: "env"` in your `config.yaml`, then export API keys as environment variables.
+Set `vault.backends: [env]` in your `config.yaml`, then export API keys as environment variables. The singular `vault.backend` field is no longer supported.
 Vault references in `model_profiles.yaml` are mapped to environment variable names automatically:
 
 ```bash
@@ -91,6 +95,8 @@ Configuration files are located in the `settings/` directory:
 * `settings/example/` -- Minimal configuration for getting started
 * `settings/demo/` -- Full-featured configuration for development
 
+The YAML below is a tutorial sample. For a complete checked-in file, copy `settings/example/config.yaml` and `settings/example/model_profiles.yaml`, or use the demo pair under `settings/demo/`.
+
 Create a `config.yaml`:
 
 ```yaml
@@ -98,7 +104,7 @@ llm_gateway:
   port: 14000
   model_profiles_path: "model_profiles.yaml"
 vault:
-  backend: "keyring"
+  backends: [keyring]
 agent_service:
   port: 3100
 log:
@@ -170,6 +176,8 @@ tern server started and running...
 The server exposes:
 * CAWA Agent Service on port `3100` (configurable via `agent_service.port`)
 * LLM Gateway on port `14000` (configurable via `llm_gateway.port`)
+
+When you embed Tern in another process, pass `server.WithLogger` if stdout must stay machine-readable. Bifrost SDK logs then follow that logger instead of being written directly to stdout. See [Use Cases](use-cases.md) and [Examples](examples.md).
 
 ### 4. Run a task with ternctl
 
