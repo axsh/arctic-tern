@@ -6,6 +6,8 @@ Tern is a lightweight, embeddable toolkit for Coding Agents. It is designed to b
 
 You can embed Tern in-process (or run the small server binary) when you need an agent, then tear it down when you are done. Containers are optional; Tern does not require them. Short-lived use is a natural fit, but short-lived operation is not mandatory—you may keep sessions or run Tern as a service when that is convenient. Even in service mode, Tern stays much more lightweight than a dedicated Coding Agent common-processing platform centered on always-on service deployment.
 
+When you embed Tern, pass `server.WithLogger` if stdout must stay machine-readable. Bifrost SDK logs, including shutdown messages, go through that logger and are not written directly to stdout.
+
 Because Coding Agents tend to consume significant memory, starting them only when needed keeps resource use practical. Tern does not need to stay resident between tasks.
 
 ## Continuity when you need it
